@@ -80,6 +80,35 @@ def read_cost(path, start=None, end=None):
     return tok(call) + tok(body)
 
 
+WINDOW = 50   # lines per Read when an agent guesses (Claude Code agents typically use 30-100)
+CTX = 10      # grep -C
+
+def grep_window(path, start, end, g):
+    """grep, then Read WINDOW lines from the hit; more Reads until the block is covered."""
+    cost, calls, pos = g, 1, max(1, start - 5)
+    while True:
+        cost += read_cost(path, pos, pos + WINDOW - 1)
+        calls += 1
+        if pos + WINDOW - 1 >= end:
+            return cost, calls
+        pos += WINDOW
+
+def grep_context(needle, path, start, end, word=False):
+    """grep -C CTX (one call); if the block is longer than the context, Read the rest."""
+    args = ["git", "grep", "-n", "-I", "-F", f"-C{CTX}"] + (["-w"] if word else []) + ["-e", needle, "--"] + EXT
+    cost = tok(json.dumps({"pattern": needle, "output_mode": "content", "-n": True, "-C": CTX})) + tok(sh(args))
+    calls = 1
+    if end > start + CTX:
+        cost += read_cost(path, start + CTX + 1, end + 5)
+        calls += 1
+    return cost, calls
+
+real = {}
+
+def record_real(task, gw, gc, sq):
+    real.setdefault(task, []).append((gw[0], gw[1], gc[0], gc[1], sq))
+
+
 def sample(rows, n):
     rows = list(rows)
     rng.shuffle(rows)
@@ -107,6 +136,8 @@ for t in sample(tests, a.samples):
     g = grep_cost(name)
     sq, ms = mcp.query(f"SELECT call AS c (path, line, text) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it') AND c.args[0] = '{esc(name)}' LIMIT 1")
     record("1. Show a test by name", g + read_cost(t["path"]), g + read_cost(t["path"], t["line"] - 5, t["endLine"] + 5), sq, ms)
+    record_real("1. Show a test by name", grep_window(t["path"], t["line"], t["endLine"], g),
+                grep_context(name, t["path"], t["line"], t["endLine"]), sq)
 
 # 2. Show a function definition (unique names only, so "the" definition exists)
 fns = sql_json(f"SELECT function AS f (name, path, line, endLine) FROM {GLOBS} WHERE f.name != '<anonymous>'")
@@ -118,6 +149,8 @@ for f in sample(fns, a.samples):
     g = grep_cost(f["name"], word=True)
     sq, ms = mcp.query(f"SELECT function AS f (path, line, text) FROM {GLOBS} WHERE f.name = '{esc(f['name'])}' LIMIT 1")
     record("2. Show a function definition", g + read_cost(f["path"]), g + read_cost(f["path"], f["line"] - 5, f["endLine"] + 5), sq, ms)
+    record_real("2. Show a function definition", grep_window(f["path"], f["line"], f["endLine"], g),
+                grep_context(f["name"], f["path"], f["line"], f["endLine"], word=True), sq)
 
 # 3. Find all call sites of a function with 2+ calls (locations only: grep output is the answer)
 calls = sql_json(f"SELECT call AS c (name) FROM {GLOBS} WHERE c.name LIKE '%'")
@@ -158,6 +191,15 @@ for task, rows in results.items():
     print(f"| {task} | {len(rows)} | {typ:,.0f} | {orc:,.0f} | {sq:,.0f} | {statistics.median(ratios_t):.1f}× | {statistics.median(ratios_o):.2f}× |")
 print(f"| **Total** | | {tot[0]:,} | {tot[1]:,} | {tot[2]:,} | {tot[0]/tot[2]:.1f}× | {tot[1]/tot[2]:.2f}× |")
 print(f"\nRatios per task are medians over samples; >1 means SQL-lang is cheaper.")
+print(f"\nGrep-based agent (realistic): grep + Read {WINDOW}-line windows, or grep -C{CTX} + Read of the rest. Calls = tool calls.\n")
+print(f"| Task | grep+window tokens (calls) | grep -C tokens (calls) | sqlang (1 call) | window/sqlang | -C/sqlang |")
+print("|---|---:|---:|---:|---:|---:|")
+for task, rows in real.items():
+    m = lambda i: statistics.mean(r[i] for r in rows)
+    print(f"| {task} | {m(0):,.0f} ({m(1):.1f}) | {m(2):,.0f} ({m(3):.1f}) | {m(4):,.0f} | "
+          f"{statistics.median(r[0] / r[4] for r in rows):.2f}× | {statistics.median(r[2] / r[4] for r in rows):.2f}× |")
+    summary.setdefault(task, {})["grep_window"] = {"tokens": m(0), "calls": m(1), "median_ratio": statistics.median(r[0] / r[4] for r in rows)}
+    summary[task]["grep_context"] = {"tokens": m(2), "calls": m(3), "median_ratio": statistics.median(r[2] / r[4] for r in rows)}
 print(f"Session overhead: MCP tool descriptions = {desc_tokens} tokens (query + mutate), once per session; total incl. overhead = {tot[2] + desc_tokens:,}.")
 print(f"Query latency (warm MCP server): median {statistics.median(latency):.0f} ms, max {max(latency):.0f} ms.")
 if a.json:
