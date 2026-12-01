@@ -157,23 +157,47 @@ fn fill_text(node: &mut CodeNode, source: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn fill_text_from_file(node: &mut CodeNode, source: &mut Option<String>, file: &Path) -> Result<(), String> {
+    if node.text.is_empty() && node.start < node.end {
+        if source.is_none() {
+            *source = Some(std::fs::read_to_string(file).map_err(|e| e.to_string())?);
+        }
+        fill_text(node, source.as_deref().unwrap())?;
+    }
+    Ok(())
+}
+
+/// Paths in warnings are relative to the working directory: absolute paths
+/// cost agent context on every response.
+fn rel(file: &Path, cwd: &Path) -> String {
+    file.strip_prefix(cwd).unwrap_or(file).display().to_string()
+}
+
 fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts: &Options) -> FileResult {
     let md = match std::fs::metadata(file) {
         Ok(md) => md,
-        Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
+        Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
     let file_meta = meta::file_meta(file, opts.cwd, &md);
-    let source = match std::fs::read_to_string(file) {
-        Ok(s) => s,
-        Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
-    };
-    let extracted = match opts.cache {
-        Some(cache) => cache.extract(lang, file, &md, &source),
-        None => lang.extract_spans(file, &source),
+    let cached = opts.cache.and_then(|cache| cache.lookup_metadata(lang, file, &md));
+    let mut source = None;
+    let extracted = if let Some(nodes) = cached {
+        Ok(nodes)
+    } else {
+        let read = match std::fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
+        };
+        let nodes = match opts.cache {
+            Some(cache) => cache.extract(lang, file, &md, &read),
+            None => lang.extract_spans(file, &read),
+        };
+        source = Some(read);
+        nodes
     };
     let nodes = match extracted {
         Ok(n) => n,
-        Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
+        Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
     let mut rows = Vec::new();
     let filter_needs_text = q.filter.as_ref().is_some_and(|expr| needs_text(expr, &q.alias, false));
@@ -183,8 +207,8 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
         }
         node.meta = file_meta.clone();
         if let Some(filter) = &q.filter {
-            if filter_needs_text && let Err(e) = fill_text(&mut node, &source) {
-                return FileResult::Warning(format!("{}: {e}", file.display()));
+            if filter_needs_text && let Err(e) = fill_text_from_file(&mut node, &mut source, file) {
+                return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd)));
             }
             let row = node.to_value();
             match eval::eval(filter, &eval::Scope { bindings: &[(q.alias.as_str(), &row)] }) {
@@ -193,8 +217,8 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
                 Err(e) => return FileResult::Error(e),
             }
         }
-        if let Err(e) = fill_text(&mut node, &source) {
-            return FileResult::Warning(format!("{}: {e}", file.display()));
+        if let Err(e) = fill_text_from_file(&mut node, &mut source, file) {
+            return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd)));
         }
         rows.push(node);
         // Per-file cap: rows beyond LIMIT can never be returned.
