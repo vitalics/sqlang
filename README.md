@@ -41,6 +41,6 @@ claude mcp add sqlang -- sqlang mcp
 2. Implement `sqlang_core::Language`: `id()`, `extensions()`, `extract()` — map the language AST onto `CodeNode` with kinds `Call` / `Function` / `Class` / `Variable`. Put language-only data in `CodeNode::extra`.
 3. In `crates/sqlang-cli/Cargo.toml` add an optional dependency and a `lang-<id>` feature (include it in `default`).
 4. Register it in `registry()` in `crates/sqlang-cli/src/main.rs`.
-5. Add an example file to `examples/` and a test to `crates/sqlang-cli/tests/`.
+5. Add an example file to `examples/<id>/` and a test to `crates/sqlang-cli/tests/`.
 
 The core never depends on a parser, so backends stay independent.

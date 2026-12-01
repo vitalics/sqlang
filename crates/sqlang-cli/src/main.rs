@@ -48,7 +48,7 @@ fn main() -> ExitCode {
         eprintln!("warning: {w}");
     }
     if json {
-        println!("{}", serde_json::to_string_pretty(&out.rows).expect("serialize"));
+        println!("{}", serde_json::to_string_pretty(&out.projected()).expect("serialize"));
     } else {
         for r in &out.rows {
             let rel = r.file.strip_prefix(&cwd).unwrap_or(&r.file);

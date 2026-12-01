@@ -1,5 +1,6 @@
 use crate::Error;
 use crate::node::Value;
+use crate::project::{self, FieldPath};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Tok {
@@ -132,6 +133,8 @@ pub enum Dir {
 pub struct Query {
     pub entity: String,
     pub alias: String,
+    /// `(name, line, meta.path)` after the alias; `None` = default fields.
+    pub fields: Option<Vec<FieldPath>>,
     pub from: Vec<String>,
     pub filter: Option<Expr>,
     pub order_by: Option<(Expr, Dir)>,
@@ -194,7 +197,10 @@ impl Parser {
                 self.expect(Tok::Op(")"), "')'")?;
                 e
             }
-            Tok::Op("!") | Tok::Kw("NOT") => return Ok(Expr::Not(Box::new(self.primary()?))),
+            // JS `!` binds to the operand; SQL `NOT` takes the whole comparison
+            // (`NOT a = b` is `NOT (a = b)`), but not AND/OR.
+            Tok::Op("!") => return Ok(Expr::Not(Box::new(self.primary()?))),
+            Tok::Kw("NOT") => return Ok(Expr::Not(Box::new(self.expr(2)?))),
             _ => {
                 self.p -= 1;
                 return self.err("expression");
@@ -241,6 +247,38 @@ impl Parser {
         }
     }
 
+    /// `name, c.line, meta.path, *` up to the closing `)`. Alias prefix is optional.
+    fn fields(&mut self, alias: &str) -> Result<Vec<FieldPath>, Error> {
+        let mut out = Vec::new();
+        loop {
+            let mut path = vec![match self.bump() {
+                Tok::Ident(s) => s,
+                Tok::Op("*") => "*".to_owned(),
+                _ => {
+                    self.p -= 1;
+                    return self.err("field name");
+                }
+            }];
+            while self.eat(&Tok::Op(".")) {
+                match self.bump() {
+                    Tok::Ident(s) => path.push(s),
+                    Tok::Kw(k) => path.push(k.to_ascii_lowercase()),
+                    _ => return self.err("field name"),
+                }
+            }
+            if path.len() > 1 && path[0] == alias {
+                path.remove(0);
+            }
+            out.push(path);
+            if self.eat(&Tok::Op(")")) {
+                break;
+            }
+            self.expect(Tok::Op(","), "',' or ')'")?;
+        }
+        project::validate(&out)?;
+        Ok(out)
+    }
+
     fn query(&mut self) -> Result<Query, Error> {
         self.expect(Tok::Kw("SELECT"), "SELECT")?;
         let entity = match self.bump() {
@@ -256,6 +294,8 @@ impl Parser {
         } else {
             entity.clone()
         };
+
+        let fields = if self.eat(&Tok::Op("(")) { Some(self.fields(&alias)?) } else { None };
 
         self.expect(Tok::Kw("FROM"), "FROM")?;
         let mut from = vec![self.string()?];
@@ -286,7 +326,7 @@ impl Parser {
             None
         };
         self.expect(Tok::Eof, "end of query")?;
-        Ok(Query { entity, alias, from, filter, order_by, limit })
+        Ok(Query { entity, alias, fields, from, filter, order_by, limit })
     }
 }
 

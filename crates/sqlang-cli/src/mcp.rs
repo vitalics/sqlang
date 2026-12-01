@@ -12,11 +12,12 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 const TOOL_DESCRIPTION: &str = "\
 Query source code with SQL. Returns matching code blocks with exact locations.
 
-Syntax: SELECT <entity> [AS alias] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+Syntax: SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
 Entities: call, function, class, variable, functionDefinition (call + function), *
 Row fields: kind, lang, name, args (call: literal arg values; function: params), text,
-  line, column, endLine, endColumn (1-based, end exclusive), extra.<key> (language-specific),
+  path (relative), line, column, endLine, endColumn (1-based, end exclusive), extra.<key> (language-specific),
   meta.path, meta.size, meta.created, meta.modified (ISO-8601 UTC), meta.mode ('644'), meta.rights ('rw-r--r--')
+Field list picks returned fields, e.g. (name, path, line, meta.modified); default = all except meta and file.
 Operators: = == === != !== < > <= >= AND && OR || NOT ! LIKE ('%' any, '_' one char)
 A glob without '/' matches by file name anywhere; .gitignore is respected.
 
@@ -52,14 +53,10 @@ fn call_query(args: &Json, registry: &Registry) -> Json {
 
     match execute(sql, registry, &cwd) {
         Ok(out) => {
-            let mut rows = serde_json::to_value(&out.rows).unwrap_or(Json::Null);
-            if let Json::Array(items) = &mut rows {
+            let mut rows = serde_json::to_value(out.projected()).unwrap_or(Json::Null);
+            if !include_text && let Json::Array(items) = &mut rows {
                 for row in items.iter_mut().filter_map(Json::as_object_mut) {
-                    // Absolute paths waste agent context; meta.path is relative.
-                    row.remove("file");
-                    if !include_text {
-                        row.remove("text");
-                    }
+                    row.remove("text");
                 }
             }
             let body = json!({ "count": out.rows.len(), "rows": rows, "warnings": out.warnings });

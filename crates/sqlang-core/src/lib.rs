@@ -5,6 +5,7 @@ mod eval;
 mod language;
 mod meta;
 mod node;
+mod project;
 mod query;
 
 use std::cmp::Ordering;
@@ -16,7 +17,8 @@ use rayon::prelude::*;
 
 pub use language::{Language, Registry};
 pub use node::{CodeNode, LineIndex, NodeKind, Value};
-pub use query::{Dir, Expr, Query, parse};
+pub use project::{FIELDS, FieldPath, project};
+pub use query::{BinOp, Dir, Expr, Query, parse};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -26,6 +28,8 @@ pub enum Error {
     Eval(String),
     #[error("unknown entity '{0}'. Known: call, function, functionDefinition, class, variable, *")]
     UnknownEntity(String),
+    #[error("unknown field '{0}'. Known: *, kind, lang, name, args, text, path, file, line, column, endLine, endColumn, meta[.<key>], extra[.<key>]")]
+    UnknownField(String),
     #[error("bad glob '{0}': {1}")]
     Glob(String, String),
 }
@@ -37,7 +41,7 @@ fn entity_kinds(entity: &str) -> Option<&'static [NodeKind]> {
         "call" => &[Call],
         "function" => &[Function],
         // `functionDefenition` kept as alias for the spelling in the original spec.
-        "functionDefinition" | "functionDefenition" => &[Call, Function],
+        "functionDefinition" => &[Call, Function],
         "class" => &[Class],
         "variable" => &[Variable],
         "*" => &[Call, Function, Class, Variable],
@@ -50,6 +54,15 @@ fn entity_kinds(entity: &str) -> Option<&'static [NodeKind]> {
 pub struct Output {
     pub rows: Vec<CodeNode>,
     pub warnings: Vec<String>,
+    /// Field list from the query; `None` = default fields (no `meta`).
+    pub fields: Option<Vec<FieldPath>>,
+}
+
+impl Output {
+    /// Rows reduced to the selected fields, ready to serialize.
+    pub fn projected(&self) -> Vec<Value> {
+        self.rows.iter().map(|n| project(self.fields.as_deref(), n)).collect()
+    }
 }
 
 /// Files per parallel batch when LIMIT allows stopping early.
@@ -121,7 +134,7 @@ pub fn run(q: &Query, registry: &Registry, cwd: &Path) -> Result<Output, Error> 
         .collect();
     files.sort();
 
-    let mut out = Output::default();
+    let mut out = Output { fields: q.fields.clone(), ..Output::default() };
     // Without ORDER BY a LIMIT can stop early, so files go in bounded chunks;
     // otherwise everything is parsed in one parallel pass.
     let chunk = match (q.limit, &q.order_by) {

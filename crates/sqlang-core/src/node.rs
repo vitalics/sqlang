@@ -123,7 +123,10 @@ impl CodeNode {
         m.insert("name".into(), self.name.clone().into());
         m.insert("args".into(), Value::List(self.args.clone()));
         m.insert("text".into(), self.text.clone().into());
-        m.insert("file".into(), self.file.to_string_lossy().into_owned().into());
+        let file = self.file.to_string_lossy().into_owned();
+        // Relative path (filled from meta by the core); absolute file as fallback.
+        m.insert("path".into(), self.meta.get("path").cloned().unwrap_or_else(|| file.clone().into()));
+        m.insert("file".into(), file.into());
         m.insert("line".into(), Value::Num(self.line as f64));
         m.insert("column".into(), Value::Num(self.column as f64));
         m.insert("endLine".into(), Value::Num(self.end_line as f64));
