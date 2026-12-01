@@ -10,3 +10,7 @@ function helper(a: number, b: number) {
 }
 
 const double = (x: number) => x * 2;
+
+describe('suite', function () {
+  register(class {}, 42, `tpl`, { a: 1 });
+});

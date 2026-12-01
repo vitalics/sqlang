@@ -29,6 +29,11 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, Error> {
         let c = chars[i];
         if c.is_whitespace() {
             i += 1;
+        } else if c == '-' && chars.get(i + 1) == Some(&'-') {
+            // `-- comment` to end of line
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
         } else if c == '\'' || c == '"' || c == '`' {
             let start = i;
             i += 1;

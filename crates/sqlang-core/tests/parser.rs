@@ -81,3 +81,9 @@ fn not_precedence_sql_vs_js() {
     let q = parse("SELECT call AS c FROM '*' WHERE !c.a = 1").unwrap();
     assert!(matches!(q.filter, Some(Expr::Binary(..))));
 }
+
+#[test]
+fn line_comments() {
+    let q = parse("-- find tests\nSELECT call -- entity\nFROM '*.ts' -- glob\nLIMIT 1").unwrap();
+    assert_eq!((q.entity.as_str(), q.limit), ("call", Some(1)));
+}

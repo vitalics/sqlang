@@ -1,47 +1,69 @@
 # SQL-lang
 
-Query source code with SQL.
+Query source code with SQL. Built for AI agents working in large codebases: one query returns exactly the code block you need, with `path:line:column`, and nothing else.
 
 ```bash
-cargo run -p sqlang-cli -- "SELECT functionDefinition AS fn FROM '*.test.ts' WHERE fn.args[0] === 'simple test' LIMIT 1"
+sqlang "SELECT call AS c (path, line, text) FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = 'simple test' LIMIT 1"
 ```
 
-## Syntax
-
 ```
-SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+// js/source.test.ts:2:1-2:58 [call] test
+test('simple test', (arg) => {expect(arg).toBeDefined()})
 ```
 
-- Field list: `SELECT call AS c (name, path, line, meta.modified) FROM ...`. Without it rows contain every field except `meta` and absolute `file`; `(*)` returns all. `WHERE` can use any field, selected or not.
-- Entities: `call`, `function`, `class`, `variable`, `functionDefinition` (= call + function), `*`.
-- Row fields: `kind`, `lang`, `name`, `args`, `text`, `path` (relative), `file` (absolute), `line`, `column`, `endLine`, `endColumn` (1-based, columns in chars, end exclusive), `extra.<key>`.
-- File metadata: `meta.path` (relative), `meta.size`, `meta.created`, `meta.modified` (ISO-8601 UTC, compare as strings: `f.meta.modified > '2026-11-01'`), `meta.mode` (`"644"`), `meta.rights` (`"rw-r--r--"`). Unix only for mode/rights; `null` when unavailable.
-- Operators: `=`/`==`/`===`, `!=`/`!==`, `<`, `>`, `<=`, `>=`, `AND`/`&&`, `OR`/`||`, `NOT` (wraps the comparison: `NOT a = b`) / `!` (binds to operand), `LIKE` (`%`, `_`).
-- A glob without `/` matches by file name anywhere; `.gitignore` is respected.
+## Why: context tokens per task
 
-## MCP
+Measured on [vite](https://github.com/vitejs/vite) (615 `.ts` files). "grep + Read" is what an agent typically does: grep to locate, then read the file.
 
-`sqlang mcp` runs an MCP server over stdio with one read-only tool, `query` (`sql`, optional `cwd`, `include_text`).
+| Task | grep + Read file | grep + Read 60 lines | SQL-lang (MCP) |
+|---|---:|---:|---:|
+| Show a test by name | 1 907 | 299 | **229** |
+| Show a function definition | 22 970 | 653 | **149** |
+| Find all call sites | 4 214 | 4 214 | **3 767** |
+| List tests in a file | 1 871 | **153** | 293 |
+| **Total** | 30 962 | 5 319 | **4 438** |
+
+SQL-lang also needs one call per task instead of two, and returns no grep false positives. Method, caveats and how to reproduce: [docs/benchmark.md](docs/benchmark.md).
+
+## Install
 
 ```bash
 cargo install --path crates/sqlang-cli
-claude mcp add sqlang -- sqlang mcp
+claude mcp add sqlang -- sqlang mcp     # optional: MCP server for Claude Code
 ```
 
-## Layout
+## Syntax at a glance
+
+```
+SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+```
+
+- **Entities:** `call`, `function`, `class`, `variable`, `functionDefinition` (call + function), `*`
+- **Fields:** `kind`, `lang`, `name`, `args`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*` (size, created, modified, mode, rights)
+- **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `AND` `OR` `NOT`, plus JS forms `===` `&&` `||` `!`
+- **Field list** `(name, path, line)` picks what comes back. The default is everything except `meta`.
+
+## Documentation
+
+| | |
+|---|---|
+| [Syntax](docs/syntax.md) | Grammar, operators, globs, errors |
+| [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
+| [MCP](docs/mcp.md) | Agent setup, the `query` tool, writing cheap queries |
+| [Languages](docs/languages.md) | Architecture, adding a language backend |
+| [Benchmark](docs/benchmark.md) | Token measurements and reproduction |
+| [Comparison](docs/comparison.md) | vs CodeQL, ast-grep, Semgrep, grep, LSP |
+
+## Development
+
+```bash
+cargo test                    # unit + end-to-end + MCP tests
+cargo clippy --all-targets
+./bench/run.sh                # token benchmark (needs: pip install tiktoken)
+```
 
 | Crate | Role |
 |---|---|
-| `crates/sqlang-core` | Query parser, evaluator, file walker, `Language` trait, `Registry` |
-| `crates/sqlang-lang-js` | JS/TS backend (oxc) |
-| `crates/sqlang-cli` | `sqlang` binary; registers backends behind features |
-
-## Adding a language
-
-1. Create `crates/sqlang-lang-<id>` that depends on `sqlang-core`.
-2. Implement `sqlang_core::Language`: `id()`, `extensions()`, `extract()` — map the language AST onto `CodeNode` with kinds `Call` / `Function` / `Class` / `Variable`. Put language-only data in `CodeNode::extra`.
-3. In `crates/sqlang-cli/Cargo.toml` add an optional dependency and a `lang-<id>` feature (include it in `default`).
-4. Register it in `registry()` in `crates/sqlang-cli/src/main.rs`.
-5. Add an example file to `examples/<id>/` and a test to `crates/sqlang-cli/tests/`.
-
-The core never depends on a parser, so backends stay independent.
+| `crates/sqlang-core` | Query engine, `Language` trait. No parser dependency |
+| `crates/sqlang-lang-js` | JS / TS backend ([oxc](https://oxc.rs)) |
+| `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |

@@ -1,0 +1,70 @@
+# MCP server
+
+`sqlang mcp` runs a [Model Context Protocol](https://modelcontextprotocol.io) server over stdio, so an AI agent can query code without shell access.
+
+## Setup
+
+```bash
+cargo install --path crates/sqlang-cli
+
+# Claude Code
+claude mcp add sqlang -- sqlang mcp
+```
+
+Other clients (JSON config):
+
+```json
+{
+  "mcpServers": {
+    "sqlang": { "command": "sqlang", "args": ["mcp"] }
+  }
+}
+```
+
+The server searches its working directory unless a call passes `cwd`.
+
+## Tool: `query`
+
+Read-only (`readOnlyHint: true`). The tool description contains the full syntax, so the agent needs no extra docs; it costs ~400 tokens once per session.
+
+| Argument | Type | Default | Meaning |
+|---|---|---|---|
+| `sql` | string | required | SQL-lang query |
+| `cwd` | string | server cwd | Root directory to search |
+| `include_text` | bool | `true` | `false` drops `text` from every row |
+
+Response (`structuredContent`, also as JSON text in `content`):
+
+```json
+{
+  "count": 1,
+  "rows": [{ "name": "test", "path": "js/source.test.ts", "line": 2 }],
+  "warnings": []
+}
+```
+
+Errors (bad syntax, unknown field) come back as `isError: true` with the message, so the agent can fix the query and retry.
+
+## Writing cheap queries
+
+Context is the cost. In order of impact:
+
+1. **Select fields.** For "where is X used", ask only for location: `(path, line, column)`. For "show me X", add `text`.
+2. **Narrow the glob.** `'packages/vite/src/**/*.ts'` scans less than `'*.ts'`.
+3. **Use `LIMIT`** when one match is enough; it also stops scanning early.
+4. **Filter by `name` first.** `name` is exact and cheap; `text LIKE '%x%'` works but matches more.
+
+| Task | Query |
+|---|---|
+| Show a test by name | `SELECT call AS c (path, line, text) FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = '...' LIMIT 1` |
+| Show a function | `SELECT function AS f (path, line, text) FROM '*.ts' WHERE f.name = 'foo' LIMIT 1` |
+| Find usages | `SELECT call AS c (path, line, column) FROM '*.ts' WHERE c.name = 'foo'` |
+| List tests in a file | `SELECT call AS c (name, args, line) FROM '*.spec.ts' WHERE c.name = 'test' AND c.path LIKE '%static.spec.ts'` |
+| Recently changed functions | `SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.modified > '2026-11-01'` |
+
+## Protocol details
+
+- Transport: newline-delimited JSON-RPC 2.0 on stdin / stdout.
+- Methods: `initialize`, `ping`, `tools/list`, `tools/call`. Notifications are accepted and not answered.
+- `protocolVersion`: echoes the client's version (default `2025-06-18`).
+- Implemented without an SDK (~150 lines, `crates/sqlang-cli/src/mcp.rs`), no async runtime.

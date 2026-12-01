@@ -14,6 +14,10 @@ use oxc_span::{GetSpan, SourceType, Span};
 use oxc_syntax::scope::ScopeFlags;
 use sqlang_core::{CodeNode, Language, LineIndex, NodeKind, Value};
 
+/// Value of a function / class argument in `args`.
+pub const FN_PLACEHOLDER: &str = "<fn>";
+pub const CLASS_PLACEHOLDER: &str = "<class>";
+
 pub struct JavaScript;
 
 impl Language for JavaScript {
@@ -103,6 +107,10 @@ impl<'s> Collector<'s> {
                     .map(|q| q.value.cooked.map_or_else(|| q.value.raw.to_string(), |c| c.display().to_string()))
                     .collect::<String>(),
             ),
+            // Callback bodies can be huge (`test('x', () => {...})`); the full
+            // code is still in `text`, and the function itself is its own row.
+            Argument::ArrowFunctionExpression(_) | Argument::FunctionExpression(_) => FN_PLACEHOLDER.into(),
+            Argument::ClassExpression(_) => CLASS_PLACEHOLDER.into(),
             other => Value::Str(self.text(other.span()).to_owned()),
         }
     }

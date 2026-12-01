@@ -1,0 +1,90 @@
+# Query syntax
+
+```
+SELECT <entity> [AS alias] [(field, ...)]
+FROM '<glob>' [, '<glob>' ...]
+[WHERE <expr>]
+[ORDER BY <expr> [ASC | DESC]]
+[LIMIT <n>]
+```
+
+Keywords are case-insensitive. A trailing `;` is allowed. `-- comment` runs to end of line. Strings use `'`, `"` or `` ` `` with `\` escapes.
+
+## Entities
+
+| Entity | Matches |
+|---|---|
+| `call` | Function / method calls: `test('x', ...)`, `a.b.c()` |
+| `function` | Function declarations, function expressions, arrow functions, class methods |
+| `class` | Class declarations and class expressions |
+| `variable` | Variable declarators (`const x = ...`, destructuring included) |
+| `functionDefinition` | `call` + `function` (alias: `functionDefenition`) |
+| `*` | Everything above |
+
+Without `AS`, the alias is the entity name: `SELECT call FROM '*.ts' WHERE call.name = 'test'`.
+
+## FROM: globs
+
+- A pattern **without `/`** matches the file name anywhere under the working directory: `'*.test.ts'`.
+- A pattern **with `/`** matches the path relative to the working directory: `'packages/*/src/**/*.ts'`.
+- Several patterns are OR-ed: `FROM '*.ts', '*.tsx'`.
+- `.gitignore`, `.ignore` and hidden files are skipped.
+- Files whose extension no language backend handles are skipped silently.
+
+## WHERE / ORDER BY expressions
+
+Access: `c.name`, `c.args[0]`, `c.meta.path`, `c.args.length`, `c.text.length`. A missing field is `null`, not an error.
+
+Literals: `'str'`, `42`, `1.5`, `TRUE`, `FALSE`, `NULL`.
+
+| Operator | Meaning |
+|---|---|
+| `=` `==` `===` | Equal (strict: `1 = '1'` is false) |
+| `!=` `!==` | Not equal |
+| `<` `>` `<=` `>=` | Numbers or strings (strings compare lexicographically, so ISO dates work) |
+| `LIKE` | SQL pattern: `%` any run, `_` one char. Case-sensitive. |
+| `AND` `&&` | Logical and |
+| `OR` `\|\|` | Logical or |
+| `NOT` | SQL not: wraps the whole comparison, `NOT a = b` is `NOT (a = b)` |
+| `!` | JS not: binds to the operand, `!a = b` is `(!a) = b` |
+
+Precedence, loosest first: `OR` → `AND` → `NOT` → `=` `!=` `LIKE` → `<` `>` `<=` `>=` → `!` and member access. Use parentheses when in doubt.
+
+Comparing values of different types (`'a' < 1`) is false, never an error.
+
+## ORDER BY and LIMIT
+
+- `ORDER BY c.line DESC` sorts by any expression. Default is `ASC`. Ties keep file order.
+- Without `ORDER BY`, results are in file-path order, then source order.
+- `LIMIT n` without `ORDER BY` stops scanning early, so `LIMIT 1` on a big repo is fast.
+
+## Errors
+
+Errors name the position (character offset) and what was expected:
+
+```
+SyntaxError: expected FROM at 11, got Eof
+SyntaxError: unexpected character '-' at 30
+unknown field 'nme'. Known: *, kind, lang, name, ...
+EvalError: unknown identifier 'x'
+```
+
+A file that fails to parse does not fail the query: it is reported in `warnings` and skipped.
+
+## Examples
+
+```sql
+-- test by name
+SELECT call AS c FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = 'simple test' LIMIT 1
+
+-- function definition, location only
+SELECT function AS f (path, line, column) FROM '*.ts' WHERE f.name = 'normalizePath'
+
+-- all async arrow functions
+SELECT function AS f (name, path, line) FROM '*.ts' WHERE f.extra.arrow AND f.extra.async
+
+-- functions in large files, biggest file first
+SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 10000 ORDER BY f.meta.size DESC
+```
+
+Not supported yet: arithmetic (`+`, `-`), `IN (...)`, `GROUP BY` / `COUNT`, joins.
