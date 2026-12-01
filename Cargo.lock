@@ -734,6 +734,7 @@ dependencies = [
  "ignore",
  "rayon",
  "serde",
+ "serde_json",
  "thiserror",
 ]
 

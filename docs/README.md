@@ -5,6 +5,7 @@
 | [syntax.md](syntax.md) | Query grammar, entities, operators, globs, errors |
 | [kinds.md](kinds.md) | Categories vs language kinds (class, struct, trait...), generics |
 | [fields.md](fields.md) | Row fields, positions, file metadata, field selection |
+| [cache.md](cache.md) | `--cache` (eslint-style), strategies, measured speed |
 | [mcp.md](mcp.md) | Using SQL-lang from an AI agent over MCP |
 | [languages.md](languages.md) | Architecture and how to add a new language |
 | [benchmark.md](benchmark.md) | Token cost vs grep + file reads, how to reproduce |

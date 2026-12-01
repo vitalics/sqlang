@@ -2,10 +2,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Dynamic value used by WHERE / ORDER BY evaluation.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Value {
     Null,
@@ -124,6 +124,12 @@ pub struct CodeNode {
     pub generics: Vec<String>,
     pub text: String,
     pub file: PathBuf,
+    /// Byte range of `text` in the file (`text == source[start..end]`).
+    /// Lets the cache store offsets instead of text.
+    #[serde(skip)]
+    pub start: usize,
+    #[serde(skip)]
+    pub end: usize,
     /// 1-based line / column (column counted in chars) of the first char.
     pub line: usize,
     pub column: usize,
@@ -167,18 +173,30 @@ impl CodeNode {
 pub struct LineIndex<'s> {
     src: &'s str,
     starts: Vec<usize>,
+    /// UTF-8 continuation bytes let us count character columns without
+    /// rescanning a long line for every nested AST node.
+    continuation_bytes: Vec<usize>,
 }
 
 impl<'s> LineIndex<'s> {
     pub fn new(src: &'s str) -> Self {
         let mut starts = vec![0];
         starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
-        LineIndex { src, starts }
+        let continuation_bytes = src
+            .bytes()
+            .enumerate()
+            .filter_map(|(i, byte)| (byte & 0b1100_0000 == 0b1000_0000).then_some(i))
+            .collect();
+        LineIndex { src, starts, continuation_bytes }
     }
 
     pub fn position(&self, offset: usize) -> (usize, usize) {
+        debug_assert!(self.src.is_char_boundary(offset));
         let line = self.starts.partition_point(|&s| s <= offset);
-        let column = self.src[self.starts[line - 1]..offset].chars().count() + 1;
+        let line_start = self.starts[line - 1];
+        let continuations = self.continuation_bytes.partition_point(|&i| i < offset)
+            - self.continuation_bytes.partition_point(|&i| i < line_start);
+        let column = offset - line_start - continuations + 1;
         (line, column)
     }
 }

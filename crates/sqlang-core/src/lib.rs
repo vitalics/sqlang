@@ -1,6 +1,7 @@
 //! Language-agnostic SQL-lang engine: query parser, evaluator, file walker.
 //! Language support lives in separate crates implementing [`Language`].
 
+mod cache;
 mod eval;
 mod language;
 mod meta;
@@ -15,6 +16,7 @@ use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use rayon::prelude::*;
 
+pub use cache::{Cache, DEFAULT_LOCATION as DEFAULT_CACHE_LOCATION, Stats as CacheStats, Strategy as CacheStrategy};
 pub use language::{KindDef, Language, Registry};
 pub use node::{Category, CodeNode, LineIndex, Value};
 pub use project::{FIELDS, FieldPath, project};
@@ -94,32 +96,75 @@ enum FileResult {
     Error(Error),
 }
 
-fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, cwd: &Path) -> FileResult {
-    let file_meta = match std::fs::metadata(file) {
-        Ok(md) => meta::file_meta(file, cwd, &md),
+/// A row's full source is needed only when a filter directly inspects it.
+/// Dynamic keys and comparisons of the whole row conservatively count too.
+fn needs_text(expr: &Expr, alias: &str, member_base: bool) -> bool {
+    match expr {
+        Expr::Literal(_) => false,
+        Expr::Ident(name) => name == alias && !member_base,
+        Expr::Member(obj, key) => {
+            let key_needs_text = match key.as_ref() {
+                Expr::Literal(Value::Str(name)) => name == "text",
+                Expr::Literal(Value::Num(_)) => false,
+                _ => true,
+            };
+            key_needs_text || needs_text(obj, alias, true) || needs_text(key, alias, false)
+        }
+        Expr::Not(inner) => needs_text(inner, alias, false),
+        Expr::Binary(_, left, right) => {
+            needs_text(left, alias, false) || needs_text(right, alias, false)
+        }
+    }
+}
+
+fn fill_text(node: &mut CodeNode, source: &str) -> Result<(), String> {
+    if node.text.is_empty() && node.start < node.end {
+        node.text = source
+            .get(node.start..node.end)
+            .ok_or_else(|| format!("invalid source range {}..{}", node.start, node.end))?
+            .to_owned();
+    }
+    Ok(())
+}
+
+fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts: &Options) -> FileResult {
+    let md = match std::fs::metadata(file) {
+        Ok(md) => md,
         Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
     };
+    let file_meta = meta::file_meta(file, opts.cwd, &md);
     let source = match std::fs::read_to_string(file) {
         Ok(s) => s,
         Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
     };
-    let nodes = match lang.extract(file, &source) {
+    let extracted = match opts.cache {
+        Some(cache) => cache.extract(lang, file, &md, &source),
+        None => lang.extract_spans(file, &source),
+    };
+    let nodes = match extracted {
         Ok(n) => n,
         Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
     };
     let mut rows = Vec::new();
+    let filter_needs_text = q.filter.as_ref().is_some_and(|expr| needs_text(expr, &q.alias, false));
     for mut node in nodes {
         if !entity.matches(&node) {
             continue;
         }
         node.meta = file_meta.clone();
         if let Some(filter) = &q.filter {
+            if filter_needs_text && let Err(e) = fill_text(&mut node, &source) {
+                return FileResult::Warning(format!("{}: {e}", file.display()));
+            }
             let row = node.to_value();
             match eval::eval(filter, &eval::Scope { alias: &q.alias, row: &row }) {
                 Ok(v) if v.truthy() => {}
                 Ok(_) => continue,
                 Err(e) => return FileResult::Error(e),
             }
+        }
+        if let Err(e) = fill_text(&mut node, &source) {
+            return FileResult::Warning(format!("{}: {e}", file.display()));
         }
         rows.push(node);
         // Per-file cap: rows beyond LIMIT can never be returned.
@@ -130,11 +175,35 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, cwd: 
     FileResult::Rows(rows)
 }
 
-pub fn execute(src: &str, registry: &Registry, cwd: &Path) -> Result<Output, Error> {
-    run(&parse(src)?, registry, cwd)
+/// Where and how to run a query.
+#[derive(Debug, Clone, Copy)]
+pub struct Options<'a> {
+    pub cwd: &'a Path,
+    /// Reuse rows of unchanged files. The caller decides when to `save` it.
+    pub cache: Option<&'a Cache>,
 }
 
-pub fn run(q: &Query, registry: &Registry, cwd: &Path) -> Result<Output, Error> {
+impl<'a> Options<'a> {
+    pub fn new(cwd: &'a Path) -> Self {
+        Options { cwd, cache: None }
+    }
+
+    pub fn cache(mut self, cache: &'a Cache) -> Self {
+        self.cache = Some(cache);
+        self
+    }
+}
+
+pub fn execute(src: &str, registry: &Registry, cwd: &Path) -> Result<Output, Error> {
+    run(&parse(src)?, registry, &Options::new(cwd))
+}
+
+pub fn execute_with(src: &str, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    run(&parse(src)?, registry, opts)
+}
+
+pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    let cwd = opts.cwd;
     let entity = Entity::resolve(&q.entity, registry)?;
 
     // Pattern without '/' matches by file name anywhere (like `*.test.ts`).
@@ -165,7 +234,7 @@ pub fn run(q: &Query, registry: &Registry, cwd: &Path) -> Result<Output, Error> 
         // `collect` on an indexed parallel iterator keeps file order.
         let results: Vec<FileResult> = batch
             .par_iter()
-            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, &entity, lang, file, cwd)))
+            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, &entity, lang, file, opts)))
             .collect();
         for res in results {
             match res {

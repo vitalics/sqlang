@@ -13,12 +13,23 @@ pub trait Language: Send + Sync {
     /// File extensions handled by this backend, without the dot.
     fn extensions(&self) -> &'static [&'static str];
 
+    /// Extraction version. Part of the cache key: change it whenever the rows
+    /// produced for the same source change, so stale cache entries are dropped.
+    fn version(&self) -> &'static str;
+
     /// Every `kind` this backend can emit, with its portable category.
     /// Kind names are usable as SELECT entities (`SELECT struct ...`).
     fn kinds(&self) -> &'static [KindDef];
 
     /// Parse `source` and map its AST onto language-agnostic [`CodeNode`]s.
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String>;
+
+    /// Extraction for query execution. Backends may leave `text` empty when
+    /// `start..end` identifies the same slice of `source`; the core fills it
+    /// only for rows that survive filtering.
+    fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
+        self.extract(path, source)
+    }
 }
 
 /// A language-specific node kind, e.g. `struct` in category `type`.

@@ -50,6 +50,7 @@ SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [O
 | [Syntax](docs/syntax.md) | Grammar, operators, globs, errors |
 | [Kinds](docs/kinds.md) | Categories vs language kinds, cross-language naming, generics |
 | [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
+| [Cache](docs/cache.md) | `--cache` like eslint, when it helps (measured) |
 | [MCP](docs/mcp.md) | Agent setup, the `query` tool, writing cheap queries |
 | [Languages](docs/languages.md) | Architecture, adding a language backend |
 | [Benchmark](docs/benchmark.md) | Token measurements and reproduction |

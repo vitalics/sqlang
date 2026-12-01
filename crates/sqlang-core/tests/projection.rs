@@ -19,6 +19,8 @@ fn node() -> CodeNode {
         args: vec![Value::from("x")],
         text: "test('x')".into(),
         file: PathBuf::from("/abs/src/a.ts"),
+        start: 0,
+        end: 9,
         line: 3,
         column: 5,
         end_line: 3,

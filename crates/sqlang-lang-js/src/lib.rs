@@ -48,11 +48,25 @@ impl Language for JavaScript {
         &["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]
     }
 
+    fn version(&self) -> &'static str {
+        // Bump the suffix when rows change without a crate version bump.
+        concat!(env!("CARGO_PKG_VERSION"), "+1")
+    }
+
     fn kinds(&self) -> &'static [KindDef] {
         KINDS
     }
 
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
+        collect(path, source, true)
+    }
+
+    fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
+        collect(path, source, false)
+    }
+}
+
+fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode>, String> {
         let source_type = SourceType::from_path(path).map_err(|e| e.to_string())?;
         let allocator = Allocator::default();
         let ret = Parser::new(&allocator, source, source_type).parse();
@@ -67,11 +81,11 @@ impl Language for JavaScript {
             lines: LineIndex::new(source),
             names: HashMap::new(),
             methods: HashSet::new(),
+            include_text,
             out: Vec::new(),
         };
         v.visit_program(&ret.program);
         Ok(v.out)
-    }
 }
 
 /// Row under construction; `Collector::push` fills positions and text.
@@ -99,6 +113,7 @@ struct Collector<'s> {
     names: HashMap<u32, String>,
     /// Span starts of functions that are method bodies.
     methods: HashSet<u32>,
+    include_text: bool,
     out: Vec<CodeNode>,
 }
 
@@ -117,8 +132,10 @@ impl<'s> Collector<'s> {
             name: row.name,
             args: row.args,
             generics: row.generics,
-            text: self.text(row.span).to_owned(),
+            text: if self.include_text { self.text(row.span).to_owned() } else { String::new() },
             file: self.path.to_path_buf(),
+            start: row.span.start as usize,
+            end: row.span.end as usize,
             line,
             column,
             end_line,

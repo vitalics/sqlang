@@ -1,8 +1,9 @@
 mod mcp;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sqlang_core::{Registry, execute};
+use sqlang_core::{Cache, CacheStrategy, DEFAULT_CACHE_LOCATION, Options, Registry, execute_with};
 
 /// Add new language backends here, each behind its own cargo feature.
 fn registry() -> Registry {
@@ -12,10 +13,82 @@ fn registry() -> Registry {
     registry
 }
 
+const USAGE: &str = "\
+Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' LIMIT 1\"
+       sqlang mcp [cache flags]   # MCP server over stdio
+
+Flags:
+  --json                      JSON rows (field list applies)
+  --stats                     print cache hits / misses to stderr
+Cache (like eslint --cache):
+  --cache                     reuse rows of unchanged files
+  --cache-location <path>     cache file (default: .sqlangcache in cwd)
+  --cache-strategy <s>        metadata (mtime + size, default) | content (hash)";
+
+/// Flags shared by the CLI and `sqlang mcp`.
+#[derive(Debug, Default)]
+pub struct Flags {
+    pub json: bool,
+    pub stats: bool,
+    pub cache: bool,
+    pub cache_location: Option<PathBuf>,
+    pub cache_strategy: CacheStrategy,
+    pub rest: Vec<String>,
+}
+
+impl Flags {
+    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Flags, String> {
+        let mut f = Flags::default();
+        let mut it = args.into_iter();
+        while let Some(a) = it.next() {
+            match a.as_str() {
+                "--json" => f.json = true,
+                "--stats" => f.stats = true,
+                "--cache" => f.cache = true,
+                "--cache-location" => {
+                    f.cache = true;
+                    f.cache_location = Some(it.next().ok_or("--cache-location needs a path")?.into());
+                }
+                "--cache-strategy" => {
+                    f.cache = true;
+                    let s = it.next().ok_or("--cache-strategy needs a value")?;
+                    f.cache_strategy = CacheStrategy::parse(&s)
+                        .ok_or_else(|| format!("unknown cache strategy '{s}': use metadata or content"))?;
+                }
+                s if s.starts_with("--") => return Err(format!("unknown flag {s}")),
+                _ => f.rest.push(a),
+            }
+        }
+        Ok(f)
+    }
+
+    /// Load the cache if `--cache` was given. Relative locations resolve against `cwd`.
+    pub fn load_cache(&self, cwd: &std::path::Path) -> Option<Cache> {
+        self.cache.then(|| {
+            let loc = self.cache_location.clone().unwrap_or_else(|| DEFAULT_CACHE_LOCATION.into());
+            Cache::load(cwd.join(loc), self.cache_strategy)
+        })
+    }
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().is_some_and(|a| a == "mcp") {
-        return match mcp::serve(&registry()) {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let is_mcp = args.first().is_some_and(|a| a == "mcp");
+    if is_mcp {
+        args.remove(0);
+    }
+    let flags = match Flags::parse(args) {
+        Ok(f) => f,
+        Err(e) => {
+            eprintln!("{e}\n\n{USAGE}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let cwd = std::env::current_dir().expect("cwd");
+    let cache = flags.load_cache(&cwd);
+
+    if is_mcp {
+        return match mcp::serve(&registry(), cache.as_ref()) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("mcp: {e}");
@@ -23,20 +96,29 @@ fn main() -> ExitCode {
             }
         };
     }
-    let json = args.iter().any(|a| a == "--json");
-    let query = args.iter().filter(|a| *a != "--json").cloned().collect::<Vec<_>>().join(" ");
 
+    let query = flags.rest.join(" ");
     if query.is_empty() {
         let langs: Vec<_> = registry().languages().map(|l| l.id()).collect();
-        eprintln!(
-            "Usage: sqlang \"SELECT call AS fn FROM '*.test.ts' WHERE fn.args[0] === 'x' LIMIT 1\" [--json]\n       sqlang mcp   # MCP server over stdio\nLanguages: {}",
-            langs.join(", ")
-        );
+        eprintln!("{USAGE}\n\nLanguages: {}", langs.join(", "));
         return ExitCode::FAILURE;
     }
 
-    let cwd = std::env::current_dir().expect("cwd");
-    let out = match execute(&query, &registry(), &cwd) {
+    let mut opts = Options::new(&cwd);
+    if let Some(c) = &cache {
+        opts = opts.cache(c);
+    }
+    let result = execute_with(&query, &registry(), &opts);
+    if let Some(c) = &cache {
+        if let Err(e) = c.save() {
+            eprintln!("warning: cache not saved to {}: {e}", c.location().display());
+        }
+        if flags.stats {
+            let s = c.stats();
+            eprintln!("cache: {} hits, {} misses, {} files in {}", s.hits, s.misses, c.len(), c.location().display());
+        }
+    }
+    let out = match result {
         Ok(o) => o,
         Err(e) => {
             eprintln!("{e}");
@@ -47,7 +129,7 @@ fn main() -> ExitCode {
     for w in &out.warnings {
         eprintln!("warning: {w}");
     }
-    if json {
+    if flags.json {
         println!("{}", serde_json::to_string_pretty(&out.projected()).expect("serialize"));
     } else {
         for r in &out.rows {

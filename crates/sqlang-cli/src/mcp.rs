@@ -5,7 +5,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
 use serde_json::{Value as Json, json};
-use sqlang_core::{Registry, execute};
+use sqlang_core::{Cache, Options, Registry, execute_with};
 
 const DEFAULT_PROTOCOL: &str = "2025-06-18";
 
@@ -63,7 +63,7 @@ fn tool_schema(registry: &Registry) -> Json {
     })
 }
 
-fn call_query(args: &Json, registry: &Registry) -> Json {
+fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>) -> Json {
     let Some(sql) = args.get("sql").and_then(Json::as_str) else {
         return tool_error("missing required argument 'sql'");
     };
@@ -73,7 +73,19 @@ fn call_query(args: &Json, registry: &Registry) -> Json {
     };
     let include_text = args.get("include_text").and_then(Json::as_bool).unwrap_or(true);
 
-    match execute(sql, registry, &cwd) {
+    let mut opts = Options::new(&cwd);
+    if let Some(c) = cache {
+        opts = opts.cache(c);
+    }
+    let result = execute_with(sql, registry, &opts);
+    // The server is long-lived: the cache stays warm in memory between calls,
+    // and is persisted so the next session starts warm too.
+    if let Some(c) = cache
+        && let Err(e) = c.save()
+    {
+        eprintln!("sqlang mcp: cache not saved to {}: {e}", c.location().display());
+    }
+    match result {
         Ok(out) => {
             let mut rows = serde_json::to_value(out.projected()).unwrap_or(Json::Null);
             if !include_text && let Json::Array(items) = &mut rows {
@@ -96,7 +108,7 @@ fn tool_error(msg: &str) -> Json {
     json!({ "content": [{ "type": "text", "text": msg }], "isError": true })
 }
 
-fn handle(req: &Json, registry: &Registry) -> Option<Json> {
+fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>) -> Option<Json> {
     let id = req.get("id")?.clone(); // notifications have no id → no response
     let method = req.get("method").and_then(Json::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Json::Null);
@@ -116,7 +128,7 @@ fn handle(req: &Json, registry: &Registry) -> Option<Json> {
         "ping" => json!({}),
         "tools/list" => json!({ "tools": [tool_schema(registry)] }),
         "tools/call" => match params.get("name").and_then(Json::as_str) {
-            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry),
+            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache),
             other => {
                 return Some(rpc_error(id, -32602, &format!("unknown tool {other:?}")));
             }
@@ -130,7 +142,7 @@ fn rpc_error(id: Json, code: i64, message: &str) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-pub fn serve(registry: &Registry) -> std::io::Result<()> {
+pub fn serve(registry: &Registry, cache: Option<&Cache>) -> std::io::Result<()> {
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -139,7 +151,7 @@ pub fn serve(registry: &Registry) -> std::io::Result<()> {
             continue;
         }
         let response = match serde_json::from_str::<Json>(&line) {
-            Ok(req) => handle(&req, registry),
+            Ok(req) => handle(&req, registry, cache),
             Err(e) => Some(rpc_error(Json::Null, -32700, &format!("parse error: {e}"))),
         };
         if let Some(resp) = response {

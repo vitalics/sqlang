@@ -21,7 +21,7 @@ Other clients (JSON config):
 }
 ```
 
-The server searches its working directory unless a call passes `cwd`.
+The server searches its working directory unless a call passes `cwd`. `sqlang mcp --cache` keeps parsed rows in memory between calls and persists them ([cache.md](cache.md)).
 
 ## Tool: `query`
 

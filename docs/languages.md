@@ -69,6 +69,7 @@ impl Language for Python {
     fn id(&self) -> &'static str { "py" }
     fn extensions(&self) -> &'static [&'static str] { &["py", "pyi"] }
     fn kinds(&self) -> &'static [KindDef] { KINDS }
+    fn version(&self) -> &'static str { concat!(env!("CARGO_PKG_VERSION"), "+1") } // bump on row changes
 
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         let ast = my_python_parser::parse(source).map_err(|e| e.to_string())?;
@@ -86,6 +87,7 @@ impl Language for Python {
                 generics: def.type_params.iter().map(|t| t.source.clone()).collect(), // PEP 695
                 text: source[def.start..def.end].to_owned(),
                 file: path.to_path_buf(),
+                start: def.start, end: def.end, // byte range of `text`, used by the cache
                 line, column, end_line, end_column,
                 meta: BTreeMap::new(), // filled by the core
                 extra: BTreeMap::from([("decorated".into(), Value::Bool(def.has_decorators))]),
