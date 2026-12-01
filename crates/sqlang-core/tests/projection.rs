@@ -21,6 +21,8 @@ fn node() -> CodeNode {
         file: PathBuf::from("/abs/src/a.ts"),
         start: 0,
         end: 9,
+        name_span: None,
+        stmt_span: None,
         line: 3,
         column: 5,
         end_line: 3,

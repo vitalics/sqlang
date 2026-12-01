@@ -73,6 +73,8 @@ impl Language for Mock {
                 file: path.into(),
                 start: 0,
                 end: name.len(),
+                name_span: None,
+                stmt_span: None,
                 line: i + 1,
                 column: 1,
                 end_line: i + 1,

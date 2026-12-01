@@ -47,6 +47,8 @@ impl Language for Counting {
                     file: path.into(),
                     start: offset,
                     end: offset + line.len(),
+                    name_span: None,
+                    stmt_span: None,
                     line: i + 1,
                     column: 1,
                     end_line: i + 1,

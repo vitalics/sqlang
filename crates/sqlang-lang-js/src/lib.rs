@@ -5,7 +5,9 @@ use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrowFunctionExpression, CallExpression, Class, Expression, Function,
+    Argument, ArrowFunctionExpression, CallExpression, Class, ExportDefaultDeclaration,
+    ExportDeclaration, ExportDefaultDeclarationKind, Expression, ExpressionStatement, Function,
+    VariableDeclaration,
     MethodDefinition, TSEnumDeclaration, TSExternalModuleDeclaration, TSInterfaceDeclaration, TSNamespaceDeclaration,
     TSTypeAliasDeclaration, TSTypeParameterDeclaration, VariableDeclarator,
 };
@@ -64,6 +66,17 @@ impl Language for JavaScript {
     fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         collect(path, source, false)
     }
+
+    /// oxc recovers from most syntax errors; any diagnostic counts here.
+    fn check(&self, path: &Path, source: &str) -> Result<(), String> {
+        let source_type = SourceType::from_path(path).map_err(|e| e.to_string())?;
+        let allocator = Allocator::default();
+        let ret = Parser::new(&allocator, source, source_type).parse();
+        match ret.diagnostics.iter().next() {
+            Some(d) => Err(d.to_string()),
+            None => Ok(()),
+        }
+    }
 }
 
 fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode>, String> {
@@ -80,7 +93,9 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
             path,
             lines: LineIndex::new(source),
             names: HashMap::new(),
+            name_spans: HashMap::new(),
             methods: HashSet::new(),
+            outer: HashMap::new(),
             include_text,
             out: Vec::new(),
         };
@@ -93,6 +108,9 @@ struct Row {
     kind: &'static str,
     span: Span,
     name: String,
+    name_span: Option<Span>,
+    /// The node is a statement by itself (declarations, not expressions).
+    stmt_self: bool,
     args: Vec<Value>,
     generics: Vec<String>,
     extra: BTreeMap<String, Value>,
@@ -100,8 +118,22 @@ struct Row {
 
 impl Row {
     fn new(kind: &'static str, span: Span, name: String) -> Self {
-        Row { kind, span, name, args: Vec::new(), generics: Vec::new(), extra: BTreeMap::new() }
+        Row { kind, span, name, name_span: None, stmt_self: false, args: Vec::new(), generics: Vec::new(), extra: BTreeMap::new() }
     }
+
+    fn named(mut self, span: Option<Span>) -> Self {
+        self.name_span = span;
+        self
+    }
+
+    fn statement(mut self, yes: bool) -> Self {
+        self.stmt_self = yes;
+        self
+    }
+}
+
+fn pair(s: Span) -> (usize, usize) {
+    (s.start as usize, s.end as usize)
 }
 
 struct Collector<'s> {
@@ -111,8 +143,14 @@ struct Collector<'s> {
     /// Names for anonymous functions, keyed by span start
     /// (`const f = () => {}`, class methods).
     names: HashMap<u32, String>,
+    /// Name spans for anonymous functions, same keys as `names`.
+    name_spans: HashMap<u32, Span>,
     /// Span starts of functions that are method bodies.
     methods: HashSet<u32>,
+    /// Child span → the enclosing span that holds only that child
+    /// (declaration → `export ...`, declarator → `const ...;`, call → `call();`).
+    /// Parents are visited first, so entries exist when a child is pushed.
+    outer: HashMap<(u32, u32), Span>,
     include_text: bool,
     out: Vec<CodeNode>,
 }
@@ -122,7 +160,30 @@ impl<'s> Collector<'s> {
         &self.src[span.start as usize..span.end as usize]
     }
 
+    /// Outermost span reachable through `outer`; `None` if the node is not
+    /// a standalone statement / declaration / member.
+    fn stmt_span(&self, span: Span) -> Option<Span> {
+        let mut cur = *self.outer.get(&(span.start, span.end))?;
+        // Parents only grow; a self-entry ends the chain. The bound is a guard.
+        for _ in 0..64 {
+            match self.outer.get(&(cur.start, cur.end)) {
+                Some(next) if *next != cur => cur = *next,
+                _ => break,
+            }
+        }
+        Some(cur)
+    }
+
+    /// Record `parent` as the statement holding `child`. Equal spans are
+    /// kept (`foo()` without `;` is still a statement) and end the chain.
+    fn wrap(&mut self, child: Span, parent: Span) {
+        self.outer.insert((child.start, child.end), parent);
+    }
+
     fn push(&mut self, row: Row) {
+        // Wrappers (`export`, `const x = ...;`, `f();`, class member) win;
+        // otherwise a declaration is its own statement.
+        let stmt = self.stmt_span(row.span).or(row.stmt_self.then_some(row.span));
         let (line, column) = self.lines.position(row.span.start as usize);
         let (end_line, end_column) = self.lines.position(row.span.end as usize);
         self.out.push(CodeNode {
@@ -136,6 +197,8 @@ impl<'s> Collector<'s> {
             file: self.path.to_path_buf(),
             start: row.span.start as usize,
             end: row.span.end as usize,
+            name_span: row.name_span.map(pair),
+            stmt_span: stmt.map(pair),
             line,
             column,
             end_line,
@@ -175,8 +238,40 @@ impl<'s> Collector<'s> {
 }
 
 impl<'a> Visit<'a> for Collector<'_> {
+    fn visit_export_declaration(&mut self, it: &ExportDeclaration<'a>) {
+        let d = it.declaration.span();
+        self.wrap(d, it.span);
+        walk::walk_export_declaration(self, it);
+    }
+
+    fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
+        let d = match &it.declaration {
+            ExportDefaultDeclarationKind::FunctionDeclaration(f) => Some(f.span),
+            ExportDefaultDeclarationKind::ClassDeclaration(c) => Some(c.span),
+            _ => None,
+        };
+        if let Some(d) = d {
+            self.wrap(d, it.span);
+        }
+        walk::walk_export_default_declaration(self, it);
+    }
+
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        // `const a = 1, b = 2`: deleting `a` alone would need comma surgery; not supported.
+        if let [only] = it.declarations.as_slice() {
+            self.wrap(only.span, it.span);
+        }
+        walk::walk_variable_declaration(self, it);
+    }
+
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        let e = it.expression.span();
+        self.wrap(e, it.span);
+        walk::walk_expression_statement(self, it);
+    }
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        let mut row = Row::new("call", it.span, self.text(it.callee.span()).to_owned());
+        let mut row = Row::new("call", it.span, self.text(it.callee.span()).to_owned()).named(Some(it.callee.span()));
         row.args = it.arguments.iter().map(|a| self.arg_value(a)).collect();
         if let Some(ta) = &it.type_arguments {
             row.generics = ta.params.iter().map(|t| self.text(t.span()).to_owned()).collect();
@@ -186,12 +281,12 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        let name = match &it.id {
-            Some(id) => id.name.to_string(),
-            None => self.name_for(it.span),
+        let (name, name_span) = match &it.id {
+            Some(id) => (id.name.to_string(), Some(id.span)),
+            None => (self.name_for(it.span), self.name_spans.get(&it.span.start).copied()),
         };
         let kind = if self.methods.contains(&it.span.start) { "method" } else { "function" };
-        let mut row = Row::new(kind, it.span, name);
+        let mut row = Row::new(kind, it.span, name).named(name_span).statement(it.is_declaration());
         row.args = it.params.items.iter().map(|p| Value::Str(self.text(p.span).to_owned())).collect();
         row.generics = self.type_params(it.type_parameters.as_deref());
         row.extra.insert("async".into(), Value::Bool(it.r#async));
@@ -201,7 +296,8 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        let mut row = Row::new("arrow", it.span, self.name_for(it.span));
+        let name_span = self.name_spans.get(&it.span.start).copied();
+        let mut row = Row::new("arrow", it.span, self.name_for(it.span)).named(name_span);
         row.args = it.params.items.iter().map(|p| Value::Str(self.text(p.span).to_owned())).collect();
         row.generics = self.type_params(it.type_parameters.as_deref());
         row.extra.insert("async".into(), Value::Bool(it.r#async));
@@ -212,13 +308,18 @@ impl<'a> Visit<'a> for Collector<'_> {
     fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {
         let key = self.text(it.key.span()).to_owned();
         self.names.insert(it.value.span.start, key);
+        self.name_spans.insert(it.value.span.start, it.key.span());
         self.methods.insert(it.value.span.start);
+        // Deleting the method removes the whole member (`static async foo() {}`).
+        self.wrap(it.value.span, it.span);
         walk::walk_method_definition(self, it);
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
         let name = it.id.as_ref().map_or_else(|| "<anonymous>".to_owned(), |id| id.name.to_string());
-        let mut row = Row::new("class", it.span, name);
+        let mut row = Row::new("class", it.span, name)
+            .named(it.id.as_ref().map(|id| id.span))
+            .statement(it.is_declaration());
         row.generics = self.type_params(it.type_parameters.as_deref());
         if let Some(h) = &it.heritage {
             // `extends Base<T>`: expression plus optional type arguments.
@@ -236,7 +337,7 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_ts_interface_declaration(&mut self, it: &TSInterfaceDeclaration<'a>) {
-        let mut row = Row::new("interface", it.span, it.id.name.to_string());
+        let mut row = Row::new("interface", it.span, it.id.name.to_string()).named(Some(it.id.span)).statement(true);
         row.generics = self.type_params(it.type_parameters.as_deref());
         if !it.extends.is_empty() {
             let list = it.extends.iter().map(|h| Value::Str(self.text(h.span).to_owned())).collect();
@@ -247,26 +348,27 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_ts_type_alias_declaration(&mut self, it: &TSTypeAliasDeclaration<'a>) {
-        let mut row = Row::new("typeAlias", it.span, it.id.name.to_string());
+        let mut row = Row::new("typeAlias", it.span, it.id.name.to_string()).named(Some(it.id.span)).statement(true);
         row.generics = self.type_params(it.type_parameters.as_deref());
         self.push(row);
         walk::walk_ts_type_alias_declaration(self, it);
     }
 
     fn visit_ts_enum_declaration(&mut self, it: &TSEnumDeclaration<'a>) {
-        let mut row = Row::new("enum", it.span, it.id.name.to_string());
+        let mut row = Row::new("enum", it.span, it.id.name.to_string()).named(Some(it.id.span)).statement(true);
         row.extra.insert("const".into(), Value::Bool(it.r#const));
         self.push(row);
         walk::walk_ts_enum_declaration(self, it);
     }
 
     fn visit_ts_namespace_declaration(&mut self, it: &TSNamespaceDeclaration<'a>) {
-        self.push(Row::new("namespace", it.span, it.id.name.to_string()));
+        self.push(Row::new("namespace", it.span, it.id.name.to_string()).named(Some(it.id.span)).statement(true));
         walk::walk_ts_namespace_declaration(self, it);
     }
 
     fn visit_ts_external_module_declaration(&mut self, it: &TSExternalModuleDeclaration<'a>) {
-        self.push(Row::new("module", it.span, it.id.value.display().to_string()));
+        // Named by a string literal: not renameable through `name`.
+        self.push(Row::new("module", it.span, it.id.value.display().to_string()).statement(true));
         walk::walk_ts_external_module_declaration(self, it);
     }
 
@@ -276,8 +378,11 @@ impl<'a> Visit<'a> for Collector<'_> {
             && matches!(init, Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
         {
             self.names.insert(init.span().start, name.clone());
+            self.name_spans.insert(init.span().start, it.id.span());
+            // Deleting `const f = () => {}` by its arrow removes the declaration.
+            self.wrap(init.span(), it.span);
         }
-        self.push(Row::new("variable", it.span, name));
+        self.push(Row::new("variable", it.span, name).named(Some(it.id.span())));
         walk::walk_variable_declarator(self, it);
     }
 }

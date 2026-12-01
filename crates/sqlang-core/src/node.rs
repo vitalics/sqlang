@@ -130,6 +130,15 @@ pub struct CodeNode {
     pub start: usize,
     #[serde(skip)]
     pub end: usize,
+    /// Byte range of the name in the source, for `UPDATE ... SET x.name`.
+    /// `None` when the node has no renameable name (anonymous, string-named).
+    #[serde(skip)]
+    pub name_span: Option<(usize, usize)>,
+    /// Byte range of the whole statement that holds only this node
+    /// (`export function f() {}`, `const x = 1;`, `foo();`, a class member).
+    /// `DELETE` removes this range; `None` = not deletable on its own.
+    #[serde(skip)]
+    pub stmt_span: Option<(usize, usize)>,
     /// 1-based line / column (column counted in chars) of the first char.
     pub line: usize,
     pub column: usize,

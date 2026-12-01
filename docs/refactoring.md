@@ -1,0 +1,128 @@
+# Refactoring: UPDATE, DELETE, INSERT, UPSERT
+
+Write statements change source files. **Every one is a dry run by default**: you get a unified diff and nothing is written. Add `--write` (CLI) or `apply: true` (MCP `mutate` tool) to apply.
+
+```bash
+sqlang "UPDATE call AS c FROM 'src/**/*.ts' SET c.name = 'fetchUser' WHERE c.name = 'getUser'"
+# --- a/src/api.ts
+# +++ b/src/api.ts
+# -const user = getUser(id);
+# +const user = fetchUser(id);
+# dry run: 3 edit(s) in 2 file(s); re-run with --write to apply
+
+sqlang --write "UPDATE ..."     # apply
+sqlang --json "UPDATE ..."      # {"applied", "files", "edits", "diff", "warnings"}
+```
+
+## Statements
+
+### UPDATE
+
+```sql
+UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr>] [LIMIT n]
+```
+
+| Field | Replaces | Example |
+|---|---|---|
+| `name` | The node's name: function / class / method / variable name, or the callee for calls | `SET c.name = 'fetchUser'` |
+| `text` | The whole node | `SET f.text = 'function f() { return 1 }'` |
+
+- Renaming a call replaces the whole callee text: `SET c.name = 'api.get'` on `get(x)` gives `api.get(x)`.
+- An arrow function's name is its variable: `UPDATE arrow ... SET f.name = 'double'` renames `const twice = ...`.
+- Anonymous nodes and string-named modules have no name to set. That is an error, not a skip.
+
+### DELETE
+
+```sql
+DELETE <entity> [AS a] FROM '<glob>' [WHERE <expr>] [LIMIT n]
+```
+
+Removes the whole statement that holds the node, so no half-statements are left behind:
+
+| Node | Removed |
+|---|---|
+| `function f` in `export function f() {}` | `export function f() {}` |
+| arrow `f` in `const f = () => {};` | `const f = () => {};` |
+| call in `foo();` | `foo();` |
+| method `m` | the whole member, `static async m() {}` |
+
+If the statement is alone on its line(s), the line goes too, plus one blank line when two blank lines would otherwise remain.
+
+Refused, with an error naming the location:
+
+- **A node that is not a statement on its own:** a call inside an expression (`return fetch(x)`), a callback argument, or one of several declarators (`let a = 1, b = 2`).
+- **Nested matches:** when both an outer and an inner function match, only the outer delete is kept. Deleting it removes the inner one anyway.
+
+### INSERT
+
+```sql
+INSERT INTO '<file>' [AT START | AT END | BEFORE (<anchor>) | AFTER (<anchor>)] VALUES ('<code>' [, '<code>' ...])
+<anchor> = SELECT <entity> [AS x] [FROM '<glob>'] [WHERE <expr>]
+```
+
+- The default position is `AT END`. `AT START` and `AT END` create the file (and its directories) if it is missing.
+- The anchor must match **exactly one** node in `<file>`. Zero or several matches is an error that lists the candidates.
+- `BEFORE` / `AFTER` put the code on its own lines, indented like the anchor. Definitions (functions, types, modules) get a blank line between them; statements do not.
+- Several values are inserted in order, one per line.
+- Write multi-line code with `\n` (also `\t`, `\'`, `\\`):
+
+```sql
+INSERT INTO 'src/math.ts' AFTER (SELECT function AS f WHERE f.name = 'add')
+  VALUES ('export function sub(a: number, b: number) {\n  return a - b;\n}')
+```
+
+### UPSERT
+
+```sql
+UPSERT <entity> INTO '<file>' VALUES ('<code>' [, ...])
+```
+
+For each value: parse it, take its first named node of `<entity>`, and look in `<file>` for a node with the **same kind and name**.
+
+| Found | Result |
+|---|---|
+| none | append the value at the end (file created if missing) |
+| one | replace that node's whole statement with the value |
+| several | error |
+
+The value replaces the whole statement, including `export`, so write the code exactly as it should end up. Running the same UPSERT twice changes nothing the second time.
+
+```sql
+UPSERT function INTO 'src/utils.ts' VALUES ('export function slug(s: string) {\n  return s.toLowerCase();\n}')
+UPSERT type INTO 'src/types.ts' VALUES ('export interface User { id: string }')
+```
+
+## Safety
+
+Each step runs before anything is written:
+
+1. **Overlap check.** Two edits touching the same bytes fail the plan, e.g. `SET text` on nested calls `f(f(1))`.
+2. **Re-parse check.** Every changed file is parsed again. A change that turns a clean file into one with syntax errors fails the **whole** plan. If the file already had errors, the change goes ahead with a warning.
+3. **Stale check.** `--write` compares each file with the content the plan was built from. If it changed in the meantime (an editor, another agent), nothing is written.
+4. **Atomic writes.** Each file is written to a temp file, then renamed.
+
+Not checked: types, imports, and other files. Renaming a function does not rename its imports or re-exports in other files; use a second UPDATE or JOIN for those. Run your type checker and tests after applying.
+
+## Refactoring recipes
+
+```sql
+-- Rename a function and all its call sites
+UPDATE function AS f FROM 'src/**/*.ts' SET f.name = 'fetchUser' WHERE f.name = 'getUser'
+UPDATE call AS c FROM 'src/**/*.ts' SET c.name = 'fetchUser' WHERE c.name = 'getUser'
+
+-- Find dead code first (read-only), then delete it
+SELECT function AS f (name, path, line) FROM 'src/**/*.ts'
+  LEFT JOIN call AS c ON c.name = f.name WHERE c IS NULL
+DELETE function AS f FROM 'src/**/*.ts' WHERE f.name = 'unused'
+
+-- Remove leftover debug calls
+DELETE call AS c FROM 'src/**/*.ts' WHERE c.name = 'console.log'
+
+-- Move a function: copy it to the new file, then delete the original
+UPSERT function INTO 'src/new.ts' VALUES ('export function moved() {}')
+DELETE function AS f FROM 'src/old.ts' WHERE f.name = 'moved'
+```
+
+## MCP
+
+The `mutate` tool takes `sql`, optional `cwd`, and `apply` (default `false`). It is annotated `destructiveHint: true`, so clients can ask for confirmation. The read-only `query` tool rejects write statements. See [mcp.md](mcp.md).

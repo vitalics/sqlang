@@ -3,6 +3,7 @@
 | Page | What's inside |
 |---|---|
 | [syntax.md](syntax.md) | Query grammar, entities, operators, globs, errors |
+| [refactoring.md](refactoring.md) | UPDATE / DELETE / INSERT / UPSERT, dry run, safety checks |
 | [kinds.md](kinds.md) | Categories vs language kinds (class, struct, trait...), generics |
 | [fields.md](fields.md) | Row fields, positions, file metadata, field selection |
 | [cache.md](cache.md) | `--cache` (eslint-style), strategies, measured speed |

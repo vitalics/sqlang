@@ -3,7 +3,7 @@ mod mcp;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use sqlang_core::{Cache, CacheStrategy, DEFAULT_CACHE_LOCATION, Options, Registry, execute_with};
+use sqlang_core::{Cache, CacheStrategy, DEFAULT_CACHE_LOCATION, Options, Registry, Statement, execute_with};
 
 /// Add new language backends here, each behind its own cargo feature.
 fn registry() -> Registry {
@@ -20,6 +20,7 @@ Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' 
 Flags:
   --json                      JSON rows (field list applies)
   --stats                     print cache hits / misses to stderr
+  --write                     apply UPDATE / DELETE / INSERT / UPSERT (default: dry run, prints a diff)
 Cache (like eslint --cache):
   --cache                     reuse rows of unchanged files
   --cache-location <path>     cache file (default: .sqlangcache in cwd)
@@ -30,6 +31,7 @@ Cache (like eslint --cache):
 pub struct Flags {
     pub json: bool,
     pub stats: bool,
+    pub write: bool,
     pub cache: bool,
     pub cache_location: Option<PathBuf>,
     pub cache_strategy: CacheStrategy,
@@ -44,6 +46,7 @@ impl Flags {
             match a.as_str() {
                 "--json" => f.json = true,
                 "--stats" => f.stats = true,
+                "--write" => f.write = true,
                 "--cache" => f.cache = true,
                 "--cache-location" => {
                     f.cache = true;
@@ -102,6 +105,17 @@ fn main() -> ExitCode {
         let langs: Vec<_> = registry().languages().map(|l| l.id()).collect();
         eprintln!("{USAGE}\n\nLanguages: {}", langs.join(", "));
         return ExitCode::FAILURE;
+    }
+
+    let statement = match sqlang_core::parse_statement(&query) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !matches!(statement, Statement::Select(_)) {
+        return mutate(&statement, &cwd, &flags);
     }
 
     let mut opts = Options::new(&cwd);
@@ -167,6 +181,51 @@ fn main() -> ExitCode {
         if out.is_empty() {
             eprintln!("0 rows");
         }
+    }
+    ExitCode::SUCCESS
+}
+
+/// Write statements: print the diff; apply only with `--write`.
+fn mutate(statement: &Statement, cwd: &std::path::Path, flags: &Flags) -> ExitCode {
+    let plan = match sqlang_core::plan(statement, &registry(), &Options::new(cwd)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for w in &plan.warnings {
+        eprintln!("warning: {w}");
+    }
+    let applied = flags.write && !plan.is_empty();
+    if applied && let Err(e) = plan.apply() {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    if flags.json {
+        let files: Vec<_> = plan
+            .changes
+            .iter()
+            .map(|c| serde_json::json!({ "path": c.rel, "edits": c.edits, "created": c.before.is_none() }))
+            .collect();
+        let body = serde_json::json!({
+            "applied": applied,
+            "files": files,
+            "edits": plan.edits(),
+            "diff": plan.diff(),
+            "warnings": plan.warnings,
+        });
+        println!("{}", serde_json::to_string_pretty(&body).expect("serialize"));
+    } else {
+        print!("{}", plan.diff());
+    }
+    let n = plan.changes.len();
+    if plan.is_empty() {
+        eprintln!("no changes");
+    } else if applied {
+        eprintln!("applied {} edit(s) in {n} file(s)", plan.edits());
+    } else {
+        eprintln!("dry run: {} edit(s) in {n} file(s); re-run with --write to apply", plan.edits());
     }
     ExitCode::SUCCESS
 }

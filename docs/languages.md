@@ -100,6 +100,9 @@ impl Language for Python {
 
 Rules for `extract`:
 
+- **Fill `name_span` and `stmt_span`** so write statements work. `name_span` is the byte range of the renameable name. `stmt_span` is the whole statement that holds only this node (`export ...`, `const x = ...;`, `call();`, a class member); leave it `None` for nodes that cannot be removed on their own (arguments, one of several declarators). Without them, `SET name` and `DELETE` refuse the node.
+- **Override `check`** if your parser recovers from errors. Write statements use it to refuse changes that break a file. The default only catches failures of `extract_spans`.
+
 - **Declare every kind in `kinds()`** and emit only declared kinds. A test should check this (see `every_emitted_kind_is_declared` in `tests/kinds.rs`).
 - **Name kinds by the convention in [kinds.md](kinds.md).** Reuse `struct`, `method`, `interface` and so on wherever the concept matches. Pick the category that fits: Rust `struct` → `Type`, `impl` → `Module`, `macro_rules!` call → `Call`. The category is what keeps queries portable.
 - **Fill `generics`** with the source text of each type parameter, constraints included.

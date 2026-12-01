@@ -104,6 +104,77 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>) -> Json {
     }
 }
 
+const MUTATE_DESCRIPTION: &str = "\
+Change source files with SQL-lang write statements. Dry run by default: returns a unified diff and
+changes nothing. Pass apply=true to write. A change that would introduce syntax errors, overlapping
+edits, or an ambiguous anchor is refused with an error and nothing is written.
+
+UPDATE <entity> [AS a] FROM '<glob>' SET a.name = '<new>' [, a.text = '<code>'] [WHERE ...] [LIMIT n]
+  name: renames the node's name (callee for calls); text: replaces the whole node
+DELETE <entity> [AS a] FROM '<glob>' [WHERE ...] [LIMIT n]
+  removes the whole statement (export / const / ; included) and its now-empty line
+INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT <entity> AS x WHERE ...) | AFTER (SELECT ...)] VALUES ('<code>', ...)
+  anchor must match exactly one node in <file>; default AT END; AT START/END create the file if missing
+UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
+  replaces the node with the same kind and name as the one in <code>, or appends it
+
+Example: UPDATE call AS c FROM 'src/**/*.ts' SET c.name = 'fetchUser' WHERE c.name = 'getUser'";
+
+fn mutate_schema() -> Json {
+    json!({
+        "name": "mutate",
+        "title": "SQL-lang refactor",
+        "description": MUTATE_DESCRIPTION,
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sql": { "type": "string", "description": "UPDATE, DELETE, INSERT or UPSERT statement" },
+                "cwd": { "type": "string", "description": "Root directory (default: server working directory)" },
+                "apply": { "type": "boolean", "description": "Write the changes (default: false = dry run)", "default": false }
+            },
+            "required": ["sql"]
+        },
+        "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false }
+    })
+}
+
+fn call_mutate(args: &Json, registry: &Registry) -> Json {
+    let Some(sql) = args.get("sql").and_then(Json::as_str) else {
+        return tool_error("missing required argument 'sql'");
+    };
+    let cwd = match args.get("cwd").and_then(Json::as_str) {
+        Some(c) => PathBuf::from(c),
+        None => std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    };
+    let apply = args.get("apply").and_then(Json::as_bool).unwrap_or(false);
+    let statement = match sqlang_core::parse_statement(sql) {
+        Ok(sqlang_core::Statement::Select(_)) => return tool_error("SELECT does not change files: use the query tool"),
+        Ok(s) => s,
+        Err(e) => return tool_error(&e.to_string()),
+    };
+    let plan = match sqlang_core::plan(&statement, registry, &Options::new(&cwd)) {
+        Ok(p) => p,
+        Err(e) => return tool_error(&e.to_string()),
+    };
+    let applied = apply && !plan.is_empty();
+    if applied && let Err(e) = plan.apply() {
+        return tool_error(&e.to_string());
+    }
+    let files: Vec<_> = plan
+        .changes
+        .iter()
+        .map(|c| json!({ "path": c.rel, "edits": c.edits, "created": c.before.is_none() }))
+        .collect();
+    let body = json!({
+        "applied": applied,
+        "edits": plan.edits(),
+        "files": files,
+        "diff": plan.diff(),
+        "warnings": plan.warnings,
+    });
+    json!({ "content": [{ "type": "text", "text": body.to_string() }], "structuredContent": body, "isError": false })
+}
+
 fn tool_error(msg: &str) -> Json {
     json!({ "content": [{ "type": "text", "text": msg }], "isError": true })
 }
@@ -126,9 +197,10 @@ fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>) -> Option<Json
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": [tool_schema(registry)] }),
+        "tools/list" => json!({ "tools": [tool_schema(registry), mutate_schema()] }),
         "tools/call" => match params.get("name").and_then(Json::as_str) {
             Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache),
+            Some("mutate") => call_mutate(params.get("arguments").unwrap_or(&Json::Null), registry),
             other => {
                 return Some(rpc_error(id, -32602, &format!("unknown tool {other:?}")));
             }

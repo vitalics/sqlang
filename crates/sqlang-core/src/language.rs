@@ -30,6 +30,13 @@ pub trait Language: Send + Sync {
     fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         self.extract(path, source)
     }
+
+    /// `Err` if `source` has syntax errors. Write statements refuse to turn a
+    /// clean file into a broken one. The default only catches what `extract`
+    /// rejects; backends with error recovery should report recovered errors too.
+    fn check(&self, path: &Path, source: &str) -> Result<(), String> {
+        self.extract_spans(path, source).map(|_| ())
+    }
 }
 
 /// A language-specific node kind, e.g. `struct` in category `type`.

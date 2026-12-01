@@ -45,6 +45,23 @@ Response (`structuredContent`, also as JSON text in `content`):
 
 Errors (bad syntax, unknown field) come back as `isError: true` with the message, so the agent can fix the query and retry.
 
+## Tool: `mutate`
+
+Refactoring with `UPDATE`, `DELETE`, `INSERT`, `UPSERT` ([refactoring.md](refactoring.md)). Annotated `destructiveHint: true`; **dry run unless `apply: true`**.
+
+| Argument | Type | Default | Meaning |
+|---|---|---|---|
+| `sql` | string | required | Write statement |
+| `cwd` | string | server cwd | Root directory |
+| `apply` | bool | `false` | Write the changes |
+
+```json
+{ "applied": false, "edits": 3, "files": [{ "path": "src/a.ts", "edits": 3, "created": false }],
+  "diff": "--- a/src/a.ts\n+++ b/src/a.ts\n...", "warnings": [] }
+```
+
+Suggested agent loop: call `mutate` without `apply`, check the diff, then call again with `apply: true`. Refusals (syntax would break, overlapping edits, ambiguous anchor, file changed meanwhile) come back as `isError: true`, and nothing is written.
+
 ## Writing cheap queries
 
 Context is the cost. In order of impact:

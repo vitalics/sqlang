@@ -11,3 +11,4 @@ serde_json.workspace = true
 globset = "0.4"
 ignore = "0.4"
 rayon = "1"
+similar = "2"

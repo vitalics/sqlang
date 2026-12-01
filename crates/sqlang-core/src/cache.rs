@@ -19,7 +19,7 @@ use crate::language::Language;
 use crate::node::{CodeNode, Value};
 
 /// Bump when the cache layout or `CodeNode` semantics change.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 pub const DEFAULT_LOCATION: &str = ".sqlangcache";
 
@@ -65,6 +65,10 @@ struct CachedNode {
     generics: Vec<String>,
     start: usize,
     end: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name_span: Option<(usize, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stmt_span: Option<(usize, usize)>,
     line: usize,
     column: usize,
     end_line: usize,
@@ -222,6 +226,8 @@ fn to_cached(n: &CodeNode) -> CachedNode {
         generics: n.generics.clone(),
         start: n.start,
         end: n.end,
+        name_span: n.name_span,
+        stmt_span: n.stmt_span,
         line: n.line,
         column: n.column,
         end_line: n.end_line,
@@ -249,6 +255,8 @@ fn restore(lang: &dyn Language, file: &Path, source: &str, nodes: &[CachedNode])
                 file: file.to_path_buf(),
                 start: c.start,
                 end: c.end,
+                name_span: c.name_span,
+                stmt_span: c.stmt_span,
                 line: c.line,
                 column: c.column,
                 end_line: c.end_line,

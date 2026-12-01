@@ -2,6 +2,8 @@
 //! Language support lives in separate crates implementing [`Language`].
 
 mod cache;
+mod edit;
+mod mutate;
 mod eval;
 mod join;
 mod language;
@@ -22,7 +24,9 @@ pub use language::{KindDef, Language, Registry};
 pub use node::{Category, CodeNode, LineIndex, Value};
 pub use join::Joined;
 pub use project::{FIELDS, FieldPath, project, project_joined};
-pub use query::{BinOp, Dir, Expr, Join, JoinKind, Query, parse};
+pub use edit::{FileChange, Plan, TextEdit};
+pub use mutate::plan;
+pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, SETTABLE, Statement, parse, parse_statement};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -34,6 +38,8 @@ pub enum Error {
     UnknownEntity(String, String),
     #[error("unknown field '{0}'. Known: *, kind, category, lang, name, args, generics, text, path, file, line, column, endLine, endColumn, meta[.<key>], extra[.<key>]")]
     UnknownField(String),
+    #[error("EditError: {0}")]
+    Edit(String),
     #[error("bad glob '{0}': {1}")]
     Glob(String, String),
 }

@@ -15,7 +15,8 @@ enum Tok {
 const KEYWORDS: &[&str] = &[
     "SELECT", "AS", "FROM", "WHERE", "LIMIT", "AND", "OR", "NOT", "LIKE", "TRUE", "FALSE", "NULL",
     "ORDER", "BY", "ASC", "DESC", "IS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "ON",
-    "IN",
+    "IN", "UPDATE", "SET", "DELETE", "INSERT", "INTO", "UPSERT", "VALUES", "BEFORE", "AFTER", "AT", "START",
+    "END",
 ];
 const OPERATORS: &[&str] = &[
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", ".", ",", "(", ")", "[",
@@ -42,8 +43,17 @@ fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, Error> {
             while i < chars.len() && chars[i] != c {
                 if chars[i] == '\\' && i + 1 < chars.len() {
                     i += 1;
+                    // `\n` `\t` `\r` for multi-line code in VALUES; any other
+                    // escaped char is taken literally (`\'`, `\\`).
+                    s.push(match chars[i] {
+                        'n' => '\n',
+                        't' => '\t',
+                        'r' => '\r',
+                        c => c,
+                    });
+                } else {
+                    s.push(chars[i]);
                 }
-                s.push(chars[i]);
                 i += 1;
             }
             if i >= chars.len() {
@@ -171,6 +181,33 @@ pub struct Query {
     pub order_by: Option<(Expr, Dir)>,
     pub limit: Option<usize>,
 }
+
+/// Where `INSERT` puts code.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Position {
+    Start,
+    End,
+    /// Before / after the single node matched by the subquery, on its own lines.
+    Before(Box<Query>),
+    After(Box<Query>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Statement {
+    Select(Query),
+    /// `UPDATE <entity> [AS a] FROM '<glob>' SET a.name = <expr>[, a.text = <expr>] [WHERE] [LIMIT]`
+    Update { target: Query, sets: Vec<(String, Expr)> },
+    /// `DELETE <entity> [AS a] FROM '<glob>' [WHERE] [LIMIT]`
+    Delete { target: Query },
+    /// `INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT ...) | AFTER (SELECT ...)] VALUES ('code', ...)`
+    Insert { file: String, position: Position, values: Vec<String> },
+    /// `UPSERT <entity> INTO '<file>' VALUES ('code', ...)`: replace the node
+    /// with the same kind and name, or append when there is none.
+    Upsert { entity: String, file: String, values: Vec<String> },
+}
+
+/// Fields `UPDATE ... SET` can write.
+pub const SETTABLE: &[&str] = &["name", "text"];
 
 struct Parser {
     toks: Vec<(Tok, usize)>,
@@ -429,7 +466,139 @@ impl Parser {
     }
 }
 
+impl Parser {
+    fn entity_alias(&mut self) -> Result<(String, String), Error> {
+        let entity = self.ident("entity")?;
+        let alias = if self.eat(&Tok::Kw("AS")) { self.ident("alias")? } else { entity.clone() };
+        Ok((entity, alias))
+    }
+
+    fn tail_where_limit(&mut self) -> Result<(Option<Expr>, Option<usize>), Error> {
+        let filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
+        let limit = if self.eat(&Tok::Kw("LIMIT")) {
+            match self.bump() {
+                Tok::Num(n) if n >= 0.0 && n.fract() == 0.0 => Some(n as usize),
+                _ => return self.err("non-negative integer"),
+            }
+        } else {
+            None
+        };
+        Ok((filter, limit))
+    }
+
+    fn target(&mut self) -> Result<Query, Error> {
+        let (entity, alias) = self.entity_alias()?;
+        self.expect(Tok::Kw("FROM"), "FROM")?;
+        let from = self.globs()?;
+        Ok(Query { entity, alias, fields: None, from, joins: Vec::new(), filter: None, order_by: None, limit: None })
+    }
+
+    fn values(&mut self) -> Result<Vec<String>, Error> {
+        self.expect(Tok::Kw("VALUES"), "VALUES")?;
+        self.expect(Tok::Op("("), "'('")?;
+        let mut out = vec![self.string()?];
+        while self.eat(&Tok::Op(",")) {
+            out.push(self.string()?);
+        }
+        self.expect(Tok::Op(")"), "')'")?;
+        Ok(out)
+    }
+
+    /// `(SELECT <entity> [AS a] [FROM '<glob>'] [WHERE ...])`; FROM defaults to the INSERT file.
+    fn anchor(&mut self, file: &str) -> Result<Box<Query>, Error> {
+        self.expect(Tok::Op("("), "'(' before the anchor SELECT")?;
+        self.expect(Tok::Kw("SELECT"), "SELECT")?;
+        let (entity, alias) = self.entity_alias()?;
+        let from = if self.eat(&Tok::Kw("FROM")) { self.globs()? } else { vec![file.to_owned()] };
+        let filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
+        self.expect(Tok::Op(")"), "')' after the anchor SELECT")?;
+        Ok(Box::new(Query { entity, alias, fields: None, from, joins: Vec::new(), filter, order_by: None, limit: None }))
+    }
+
+    fn statement(&mut self) -> Result<Statement, Error> {
+        let st = match self.peek() {
+            Tok::Kw("SELECT") => return self.query().map(Statement::Select),
+            Tok::Kw("UPDATE") => {
+                self.bump();
+                let mut target = self.target()?;
+                self.expect(Tok::Kw("SET"), "SET")?;
+                let mut sets = Vec::new();
+                loop {
+                    let first = self.ident("field")?;
+                    let field = if self.eat(&Tok::Op(".")) {
+                        if first != target.alias {
+                            return Err(Error::Syntax(format!("SET {first}.…: '{first}' is not the UPDATE alias")));
+                        }
+                        self.ident("field")?
+                    } else {
+                        first
+                    };
+                    if !SETTABLE.contains(&field.as_str()) {
+                        return Err(Error::Syntax(format!(
+                            "cannot SET '{field}': settable fields are {}",
+                            SETTABLE.join(", ")
+                        )));
+                    }
+                    self.expect(Tok::Op("="), "'='")?;
+                    sets.push((field, self.expr(0)?));
+                    if !self.eat(&Tok::Op(",")) {
+                        break;
+                    }
+                }
+                (target.filter, target.limit) = self.tail_where_limit()?;
+                Statement::Update { target, sets }
+            }
+            Tok::Kw("DELETE") => {
+                self.bump();
+                let mut target = self.target()?;
+                (target.filter, target.limit) = self.tail_where_limit()?;
+                Statement::Delete { target }
+            }
+            Tok::Kw("INSERT") => {
+                self.bump();
+                self.expect(Tok::Kw("INTO"), "INTO")?;
+                let file = self.string()?;
+                let position = if self.eat(&Tok::Kw("AT")) {
+                    match self.bump() {
+                        Tok::Kw("START") => Position::Start,
+                        Tok::Kw("END") => Position::End,
+                        _ => return self.err("START or END"),
+                    }
+                } else if self.eat(&Tok::Kw("BEFORE")) {
+                    Position::Before(self.anchor(&file)?)
+                } else if self.eat(&Tok::Kw("AFTER")) {
+                    Position::After(self.anchor(&file)?)
+                } else {
+                    Position::End
+                };
+                let values = self.values()?;
+                Statement::Insert { file, position, values }
+            }
+            Tok::Kw("UPSERT") => {
+                self.bump();
+                let entity = self.ident("entity")?;
+                self.expect(Tok::Kw("INTO"), "INTO")?;
+                let file = self.string()?;
+                let values = self.values()?;
+                Statement::Upsert { entity, file, values }
+            }
+            _ => return self.err("SELECT, UPDATE, DELETE, INSERT or UPSERT"),
+        };
+        self.expect(Tok::Eof, "end of statement")?;
+        Ok(st)
+    }
+}
+
+/// Parse a read-only query. Write statements are rejected here; use
+/// [`parse_statement`] to accept them.
 pub fn parse(src: &str) -> Result<Query, Error> {
+    match parse_statement(src)? {
+        Statement::Select(q) => Ok(q),
+        _ => Err(Error::Syntax("this is a write statement; run it with --write / the mutate tool".into())),
+    }
+}
+
+pub fn parse_statement(src: &str) -> Result<Statement, Error> {
     let src = src.trim().trim_end_matches(';');
-    Parser { toks: tokenize(src)?, p: 0 }.query()
+    Parser { toks: tokenize(src)?, p: 0 }.statement()
 }

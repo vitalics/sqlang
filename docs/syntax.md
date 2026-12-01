@@ -3,12 +3,15 @@
 ```
 SELECT <entity> [AS alias] [(field, ...)]
 FROM '<glob>' [, '<glob>' ...]
+[[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN <entity> [AS b] [IN '<glob>', ...] ON <expr>] ...
 [WHERE <expr>]
 [ORDER BY <expr> [ASC | DESC]]
 [LIMIT <n>]
 ```
 
-Keywords are case-insensitive. A trailing `;` is allowed. `-- comment` runs to end of line. Strings use `'`, `"` or `` ` `` with `\` escapes.
+Keywords are case-insensitive. A trailing `;` is allowed. `-- comment` runs to end of line. Strings use `'`, `"` or `` ` ``. Escapes: `\n`, `\t`, `\r`, and `\` before any other character takes it literally (`\'`, `\\`).
+
+Write statements (UPDATE, DELETE, INSERT, UPSERT) are described in [refactoring.md](refactoring.md).
 
 ## Entities
 
@@ -51,6 +54,9 @@ Literals: `'str'`, `42`, `1.5`, `TRUE`, `FALSE`, `NULL`.
 | `OR` `\|\|` | Logical or |
 | `NOT` | SQL not: wraps the whole comparison, `NOT a = b` is `NOT (a = b)` |
 | `!` | JS not: binds to the operand, `!a = b` is `(!a) = b` |
+| `IS NULL` `IS NOT NULL` | Missing value, or an unmatched OUTER JOIN side (`WHERE c IS NULL`) |
+
+`NULL = NULL` is true in SQL-lang (JS-like), unlike standard SQL. Prefer `IS NULL` for clarity.
 
 Precedence, loosest first: `OR` → `AND` → `NOT` → `=` `!=` `LIKE` → `<` `>` `<=` `>=` → `!` and member access. Use parentheses when in doubt.
 
@@ -91,7 +97,36 @@ SELECT arrow AS f (name, path, line) FROM '*.ts' WHERE f.extra.async
 SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 10000 ORDER BY f.meta.size DESC
 ```
 
-Not supported yet: arithmetic (`+`, `-`), `IN (...)`, `GROUP BY` / `COUNT`, joins.
+Not supported yet: arithmetic (`+`, `-`), `IN (...)` lists, `GROUP BY` / `COUNT`, subqueries outside INSERT anchors.
+
+## JOIN
+
+Correlate two kinds of rows, e.g. tests with the functions they test, or calls with definitions.
+
+```sql
+-- tests named after a function, with that function's location
+SELECT call AS t (t.args, f.path, f.line) FROM '*.test.ts'
+  INNER JOIN function AS f IN 'src/**/*.ts' ON t.args[0] = f.name
+  WHERE t.name = 'test'
+
+-- dead code: functions nobody calls
+SELECT function AS f (name, path, line) FROM 'src/**/*.ts'
+  LEFT JOIN call AS c ON c.name = f.name
+  WHERE c IS NULL
+```
+
+| Join | Rows |
+|---|---|
+| `JOIN`, `INNER JOIN` | Pairs where `ON` is true |
+| `LEFT [OUTER] JOIN` | Every left row; right side `NULL` when nothing matches |
+| `RIGHT [OUTER] JOIN` | Every right row; left side `NULL` when nothing matches |
+| `FULL [OUTER] JOIN` | Both, with `NULL` on the missing side |
+
+- `IN '<glob>'` picks the joined files. Without it the main `FROM` globs are used.
+- Several joins chain left to right. Every `AS` name must be unique.
+- **Output:** each row is an object keyed by alias, `{"t": {...}, "f": {...}}`, with `null` for an unmatched side. In the field list, `f.path` selects from `f`, a bare `f` selects all of `f`'s default fields, and unprefixed fields belong to the main alias. A side with no selected fields is left out of the row.
+- **Speed:** `ON a.x = b.y` (an equality between the two sides, optionally `AND` other conditions) uses a hash join. Any other `ON` (`LIKE`, `<`) compares every pair, which is fine for thousands of rows and slow for millions.
+- WHERE conditions that use only one side are applied while scanning that side, when the join cannot null it out. Results are the same either way; only the speed differs.
 
 -- generic interfaces whose first type parameter is constrained
 SELECT interface AS i (name, generics, path, line) FROM '*.ts' WHERE i.generics[0] LIKE '% extends %'
