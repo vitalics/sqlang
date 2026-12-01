@@ -21,17 +21,47 @@ const DEFAULT: &[&str] = &[
 /// A dotted field path, e.g. `["meta", "path"]`. `["*"]` = every field.
 pub type FieldPath = Vec<String>;
 
-pub fn validate(fields: &[FieldPath]) -> Result<(), Error> {
+/// `join_aliases`: a field may start with one of them (`f.path`, or `f` alone).
+pub fn validate(fields: &[FieldPath], join_aliases: &[&str]) -> Result<(), Error> {
     for f in fields {
-        let root = f[0].as_str();
-        if root != "*" && !FIELDS.contains(&root) {
-            return Err(Error::UnknownField(f.join(".")));
-        }
-        if root == "*" && f.len() > 1 {
+        let path: &[String] = if join_aliases.contains(&f[0].as_str()) { &f[1..] } else { f };
+        let Some(root) = path.first() else { continue }; // whole alias
+        if root == "*" && path.len() > 1 || root != "*" && !FIELDS.contains(&root.as_str()) {
             return Err(Error::UnknownField(f.join(".")));
         }
     }
     Ok(())
+}
+
+/// A joined row: `{"c": {...}, "f": {...}}`, `null` for an unmatched side.
+/// Fields without a join-alias prefix belong to the first (main) alias.
+pub fn project_joined(fields: Option<&[FieldPath]>, aliases: &[String], nodes: &[Option<&CodeNode>]) -> Value {
+    let mut out = BTreeMap::new();
+    for (i, alias) in aliases.iter().enumerate() {
+        let side_fields: Option<Vec<FieldPath>> = fields.map(|fs| {
+            fs.iter()
+                .filter_map(|f| {
+                    let is_join_alias = aliases[1..].contains(&f[0]);
+                    match (i, is_join_alias) {
+                        (0, false) if f.len() == 1 && f[0] == *alias => Some(vec!["*".to_owned()]),
+                        (0, false) => Some(f.clone()),
+                        (_, true) if f[0] == *alias && f.len() == 1 => Some(vec!["*".to_owned()]),
+                        (_, true) if f[0] == *alias => Some(f[1..].to_vec()),
+                        _ => None,
+                    }
+                })
+                .collect()
+        });
+        if side_fields.as_ref().is_some_and(Vec::is_empty) {
+            continue; // nothing selected from this side
+        }
+        let v = match nodes[i] {
+            Some(n) => project(side_fields.as_deref(), n),
+            None => Value::Null,
+        };
+        out.insert(alias.clone(), v);
+    }
+    Value::Map(out)
 }
 
 pub fn project(fields: Option<&[FieldPath]>, node: &CodeNode) -> Value {

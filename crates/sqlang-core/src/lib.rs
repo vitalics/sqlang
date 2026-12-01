@@ -3,6 +3,7 @@
 
 mod cache;
 mod eval;
+mod join;
 mod language;
 mod meta;
 mod node;
@@ -19,8 +20,9 @@ use rayon::prelude::*;
 pub use cache::{Cache, DEFAULT_LOCATION as DEFAULT_CACHE_LOCATION, Stats as CacheStats, Strategy as CacheStrategy};
 pub use language::{KindDef, Language, Registry};
 pub use node::{Category, CodeNode, LineIndex, Value};
-pub use project::{FIELDS, FieldPath, project};
-pub use query::{BinOp, Dir, Expr, Query, parse};
+pub use join::Joined;
+pub use project::{FIELDS, FieldPath, project, project_joined};
+pub use query::{BinOp, Dir, Expr, Join, JoinKind, Query, parse};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -78,12 +80,34 @@ pub struct Output {
     pub warnings: Vec<String>,
     /// Field list from the query; `None` = default fields (no `meta`).
     pub fields: Option<Vec<FieldPath>>,
+    /// Set for JOIN queries instead of `rows`.
+    pub joined: Option<Joined>,
 }
 
 impl Output {
     /// Rows reduced to the selected fields, ready to serialize.
+    /// JOIN rows are objects keyed by alias: `{"c": {...}, "f": null}`.
     pub fn projected(&self) -> Vec<Value> {
-        self.rows.iter().map(|n| project(self.fields.as_deref(), n)).collect()
+        match &self.joined {
+            Some(j) => j
+                .tuples
+                .iter()
+                .map(|t| {
+                    let nodes: Vec<Option<&CodeNode>> = t.iter().map(Option::as_ref).collect();
+                    project_joined(self.fields.as_deref(), &j.aliases, &nodes)
+                })
+                .collect(),
+            None => self.rows.iter().map(|n| project(self.fields.as_deref(), n)).collect(),
+        }
+    }
+
+    /// Number of result rows (plain or joined).
+    pub fn len(&self) -> usize {
+        self.joined.as_ref().map_or(self.rows.len(), |j| j.tuples.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -157,7 +181,7 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
                 return FileResult::Warning(format!("{}: {e}", file.display()));
             }
             let row = node.to_value();
-            match eval::eval(filter, &eval::Scope { alias: &q.alias, row: &row }) {
+            match eval::eval(filter, &eval::Scope { bindings: &[(q.alias.as_str(), &row)] }) {
                 Ok(v) if v.truthy() => {}
                 Ok(_) => continue,
                 Err(e) => return FileResult::Error(e),
@@ -203,6 +227,9 @@ pub fn execute_with(src: &str, registry: &Registry, opts: &Options) -> Result<Ou
 }
 
 pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    if !q.joins.is_empty() {
+        return join::run_join(q, registry, opts);
+    }
     let cwd = opts.cwd;
     let entity = Entity::resolve(&q.entity, registry)?;
 
@@ -254,7 +281,7 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
             .drain(..)
             .map(|n| {
                 let row = n.to_value();
-                Ok((eval::eval(expr, &eval::Scope { alias: &q.alias, row: &row })?, n))
+                Ok((eval::eval(expr, &eval::Scope { bindings: &[(q.alias.as_str(), &row)] })?, n))
             })
             .collect::<Result<Vec<_>, Error>>()?;
         keyed.sort_by(|(a, _), (b, _)| {

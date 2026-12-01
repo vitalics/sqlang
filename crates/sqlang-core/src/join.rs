@@ -1,0 +1,244 @@
+//! `SELECT ... FROM ... [INNER | LEFT | RIGHT | FULL] JOIN ... ON ...`.
+//!
+//! Each side is scanned like a plain query (with WHERE parts pushed down when
+//! that is safe), then sides are joined left to right in memory. An `ON` with
+//! an equality between the new side and earlier sides uses a hash join;
+//! anything else (`LIKE`, `<`) falls back to a nested loop.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
+use crate::eval::{self, Scope, conjuncts, idents};
+use crate::query::{BinOp, Dir, Expr, Join, JoinKind, Query};
+use crate::{CodeNode, Error, Options, Output, Registry, Value};
+
+static NULL: Value = Value::Null;
+
+/// Joined rows: one node (or `None` for an unmatched OUTER side) per alias.
+#[derive(Debug, Default)]
+pub struct Joined {
+    pub aliases: Vec<String>,
+    pub tuples: Vec<Vec<Option<CodeNode>>>,
+}
+
+struct Side {
+    rows: Vec<CodeNode>,
+    values: Vec<Value>,
+}
+
+/// A side is "preserved" when no OUTER join can bind it to NULL; only then may
+/// a WHERE condition on it be applied before joining without changing results.
+fn preserved(q: &Query, side: usize) -> bool {
+    let nulls_later = |from: usize| q.joins[from..].iter().any(|j| matches!(j.kind, JoinKind::Right | JoinKind::Full));
+    match side {
+        0 => !nulls_later(0),
+        s => !matches!(q.joins[s - 1].kind, JoinKind::Left | JoinKind::Full) && !nulls_later(s),
+    }
+}
+
+fn and_all(parts: Vec<Expr>) -> Option<Expr> {
+    parts.into_iter().reduce(|a, b| Expr::Binary(BinOp::And, Box::new(a), Box::new(b)))
+}
+
+/// What to scan for one side of the join.
+struct SideSpec<'a> {
+    index: usize,
+    entity: &'a str,
+    alias: &'a str,
+    from: &'a [String],
+}
+
+fn scan_side(
+    q: &Query,
+    spec: SideSpec,
+    registry: &Registry,
+    opts: &Options,
+    warnings: &mut Vec<String>,
+) -> Result<Side, Error> {
+    let SideSpec { index: side, entity, alias, from } = spec;
+    let pushed = if preserved(q, side) {
+        let parts = q.filter.as_ref().map(conjuncts).unwrap_or_default();
+        and_all(
+            parts
+                .into_iter()
+                .filter(|c| {
+                    let mut ids = Vec::new();
+                    idents(c, &mut ids);
+                    !ids.is_empty() && ids.iter().all(|i| i == alias)
+                })
+                .cloned()
+                .collect(),
+        )
+    } else {
+        None
+    };
+    let side_q = Query {
+        entity: entity.to_owned(),
+        alias: alias.to_owned(),
+        fields: None,
+        from: from.to_vec(),
+        joins: Vec::new(),
+        filter: pushed,
+        order_by: None,
+        limit: None,
+    };
+    let out = crate::run(&side_q, registry, opts)?;
+    for w in out.warnings {
+        if !warnings.contains(&w) {
+            warnings.push(w);
+        }
+    }
+    let values = out.rows.iter().map(CodeNode::to_value).collect();
+    Ok(Side { rows: out.rows, values })
+}
+
+/// `l = r` where one side reads only earlier aliases and the other only the
+/// new one. Returns (expr over earlier sides, expr over the new side).
+fn hash_key<'e>(on: &'e Expr, prev: &[String], new: &str) -> Option<(&'e Expr, &'e Expr)> {
+    let reads = |e: &Expr| {
+        let mut v = Vec::new();
+        idents(e, &mut v);
+        v
+    };
+    conjuncts(on).into_iter().find_map(|c| {
+        let Expr::Binary(BinOp::Eq, l, r) = c else { return None };
+        let (li, ri) = (reads(l), reads(r));
+        let only_prev = |ids: &[String]| !ids.is_empty() && ids.iter().all(|i| prev.contains(i));
+        let only_new = |ids: &[String]| ids.len() == 1 && ids[0] == new;
+        if only_prev(&li) && only_new(&ri) {
+            Some((l.as_ref(), r.as_ref()))
+        } else if only_new(&li) && only_prev(&ri) {
+            Some((r.as_ref(), l.as_ref()))
+        } else {
+            None
+        }
+    })
+}
+
+fn key(v: &Value) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+type Tuple = Vec<Option<usize>>;
+
+fn bindings<'a>(aliases: &'a [String], sides: &'a [Side], t: &[Option<usize>]) -> Vec<(&'a str, &'a Value)> {
+    t.iter()
+        .enumerate()
+        .map(|(s, idx)| (aliases[s].as_str(), idx.map_or(&NULL, |i| &sides[s].values[i])))
+        .collect()
+}
+
+fn join_step(
+    tuples: Vec<Tuple>,
+    join: &Join,
+    aliases: &[String],
+    sides: &[Side],
+) -> Result<Vec<Tuple>, Error> {
+    let new = sides.len() - 1;
+    let right = &sides[new];
+    let prev = &aliases[..new];
+    let mut matched_right = vec![false; right.rows.len()];
+    let mut out = Vec::new();
+
+    // Hash join index over the new side, when ON has a usable equality.
+    let hashed = match hash_key(&join.on, prev, &join.alias) {
+        Some((left_expr, right_expr)) => {
+            let mut index: HashMap<String, Vec<usize>> = HashMap::new();
+            for (i, v) in right.values.iter().enumerate() {
+                let k = eval::eval(right_expr, &Scope { bindings: &[(join.alias.as_str(), v)] })?;
+                index.entry(key(&k)).or_default().push(i);
+            }
+            Some((left_expr, index))
+        }
+        None => None,
+    };
+    let all: Vec<usize> = (0..right.rows.len()).collect();
+
+    for t in tuples {
+        let candidates: &[usize] = match &hashed {
+            Some((left_expr, index)) => {
+                let b = bindings(aliases, sides, &t);
+                let k = eval::eval(left_expr, &Scope { bindings: &b })?;
+                index.get(&key(&k)).map_or(&[], Vec::as_slice)
+            }
+            None => &all,
+        };
+        let mut any = false;
+        for &r in candidates {
+            let mut cand = t.clone();
+            cand.push(Some(r));
+            let b = bindings(aliases, sides, &cand);
+            if eval::eval(&join.on, &Scope { bindings: &b })?.truthy() {
+                any = true;
+                matched_right[r] = true;
+                out.push(cand);
+            }
+        }
+        if !any && matches!(join.kind, JoinKind::Left | JoinKind::Full) {
+            let mut cand = t;
+            cand.push(None);
+            out.push(cand);
+        }
+    }
+    if matches!(join.kind, JoinKind::Right | JoinKind::Full) {
+        for (r, m) in matched_right.iter().enumerate() {
+            if !m {
+                let mut cand = vec![None; new];
+                cand.push(Some(r));
+                out.push(cand);
+            }
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    let mut aliases = vec![q.alias.clone()];
+    aliases.extend(q.joins.iter().map(|j| j.alias.clone()));
+    let mut warnings = Vec::new();
+
+    let main = SideSpec { index: 0, entity: &q.entity, alias: &q.alias, from: &q.from };
+    let mut sides = vec![scan_side(q, main, registry, opts, &mut warnings)?];
+    let mut tuples: Vec<Tuple> = (0..sides[0].rows.len()).map(|i| vec![Some(i)]).collect();
+    for (k, join) in q.joins.iter().enumerate() {
+        let from = join.from.as_deref().unwrap_or(&q.from);
+        let spec = SideSpec { index: k + 1, entity: &join.entity, alias: &join.alias, from };
+        sides.push(scan_side(q, spec, registry, opts, &mut warnings)?);
+        tuples = join_step(tuples, join, &aliases[..=k + 1], &sides)?;
+    }
+
+    if let Some(filter) = &q.filter {
+        let mut kept = Vec::with_capacity(tuples.len());
+        for t in tuples {
+            if eval::eval(filter, &Scope { bindings: &bindings(&aliases, &sides, &t) })?.truthy() {
+                kept.push(t);
+            }
+        }
+        tuples = kept;
+    }
+    if let Some((expr, dir)) = &q.order_by {
+        let mut keyed = tuples
+            .into_iter()
+            .map(|t| Ok((eval::eval(expr, &Scope { bindings: &bindings(&aliases, &sides, &t) })?, t)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        keyed.sort_by(|(a, _), (b, _)| {
+            let o = a.compare(b).unwrap_or(Ordering::Equal);
+            if *dir == Dir::Desc { o.reverse() } else { o }
+        });
+        tuples = keyed.into_iter().map(|(_, t)| t).collect();
+    }
+    if let Some(l) = q.limit {
+        tuples.truncate(l);
+    }
+
+    let tuples = tuples
+        .into_iter()
+        .map(|t| t.iter().enumerate().map(|(s, i)| i.map(|i| sides[s].rows[i].clone())).collect())
+        .collect();
+    Ok(Output {
+        rows: Vec::new(),
+        warnings,
+        fields: q.fields.clone(),
+        joined: Some(Joined { aliases, tuples }),
+    })
+}

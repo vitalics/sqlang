@@ -14,7 +14,8 @@ enum Tok {
 
 const KEYWORDS: &[&str] = &[
     "SELECT", "AS", "FROM", "WHERE", "LIMIT", "AND", "OR", "NOT", "LIKE", "TRUE", "FALSE", "NULL",
-    "ORDER", "BY", "ASC", "DESC",
+    "ORDER", "BY", "ASC", "DESC", "IS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "ON",
+    "IN",
 ];
 const OPERATORS: &[&str] = &[
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", ".", ",", "(", ")", "[",
@@ -134,13 +135,38 @@ pub enum Dir {
     Desc,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JoinKind {
+    Inner,
+    /// LEFT OUTER: every row of the left side, right side NULL when unmatched.
+    Left,
+    /// RIGHT OUTER: every row of the joined side, left side NULL when unmatched.
+    Right,
+    /// FULL OUTER: unmatched rows of both sides.
+    Full,
+}
+
+/// `[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN <entity> [AS b] [IN '<glob>', ...] ON <expr>`
+#[derive(Debug, Clone, PartialEq)]
+pub struct Join {
+    pub kind: JoinKind,
+    pub entity: String,
+    pub alias: String,
+    /// `None` = same globs as the main `FROM`.
+    pub from: Option<Vec<String>>,
+    pub on: Expr,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Query {
     pub entity: String,
     pub alias: String,
     /// `(name, line, meta.path)` after the alias; `None` = default fields.
+    /// Main-alias prefixes are stripped (`c.name` → `name`); join aliases
+    /// stay as the first segment (`f.path` → `["f", "path"]`).
     pub fields: Option<Vec<FieldPath>>,
     pub from: Vec<String>,
+    pub joins: Vec<Join>,
     pub filter: Option<Expr>,
     pub order_by: Option<(Expr, Dir)>,
     pub limit: Option<usize>,
@@ -231,7 +257,16 @@ impl Parser {
 
     fn expr(&mut self, min_prec: u8) -> Result<Expr, Error> {
         let mut left = self.primary()?;
-        while let Some((op, prec)) = BinOp::from_tok(self.peek()) {
+        loop {
+            // `x IS [NOT] NULL`, comparison precedence.
+            if *self.peek() == Tok::Kw("IS") && 3 > min_prec {
+                self.bump();
+                let op = if self.eat(&Tok::Kw("NOT")) { BinOp::Ne } else { BinOp::Eq };
+                self.expect(Tok::Kw("NULL"), "NULL after IS")?;
+                left = Expr::Binary(op, Box::new(left), Box::new(Expr::Literal(Value::Null)));
+                continue;
+            }
+            let Some((op, prec)) = BinOp::from_tok(self.peek()) else { break };
             if prec <= min_prec {
                 break;
             }
@@ -250,6 +285,53 @@ impl Parser {
                 self.err("string")
             }
         }
+    }
+
+    fn globs(&mut self) -> Result<Vec<String>, Error> {
+        let mut out = vec![self.string()?];
+        while self.eat(&Tok::Op(",")) {
+            out.push(self.string()?);
+        }
+        Ok(out)
+    }
+
+    fn ident(&mut self, what: &str) -> Result<String, Error> {
+        match self.bump() {
+            Tok::Ident(s) => Ok(s),
+            Tok::Op("*") if what == "entity" => Ok("*".to_owned()),
+            _ => {
+                self.p -= 1;
+                self.err(what)
+            }
+        }
+    }
+
+    fn join(&mut self) -> Result<Option<Join>, Error> {
+        let kind = match self.peek() {
+            Tok::Kw("JOIN") => JoinKind::Inner,
+            Tok::Kw("INNER") => {
+                self.bump();
+                JoinKind::Inner
+            }
+            Tok::Kw(k @ ("LEFT" | "RIGHT" | "FULL")) => {
+                let kind = match *k {
+                    "LEFT" => JoinKind::Left,
+                    "RIGHT" => JoinKind::Right,
+                    _ => JoinKind::Full,
+                };
+                self.bump();
+                self.eat(&Tok::Kw("OUTER"));
+                kind
+            }
+            _ => return Ok(None),
+        };
+        self.expect(Tok::Kw("JOIN"), "JOIN")?;
+        let entity = self.ident("entity")?;
+        let alias = if self.eat(&Tok::Kw("AS")) { self.ident("alias")? } else { entity.clone() };
+        let from = if self.eat(&Tok::Kw("IN")) { Some(self.globs()?) } else { None };
+        self.expect(Tok::Kw("ON"), "ON")?;
+        let on = self.expr(0)?;
+        Ok(Some(Join { kind, entity, alias, from, on }))
     }
 
     /// `name, c.line, meta.path, *` up to the closing `)`. Alias prefix is optional.
@@ -280,7 +362,7 @@ impl Parser {
             }
             self.expect(Tok::Op(","), "',' or ')'")?;
         }
-        project::validate(&out)?;
+        // Validated after the joins are parsed: `f.path` may name a join alias.
         Ok(out)
     }
 
@@ -303,9 +385,21 @@ impl Parser {
         let fields = if self.eat(&Tok::Op("(")) { Some(self.fields(&alias)?) } else { None };
 
         self.expect(Tok::Kw("FROM"), "FROM")?;
-        let mut from = vec![self.string()?];
-        while self.eat(&Tok::Op(",")) {
-            from.push(self.string()?);
+        let from = self.globs()?;
+        let mut joins = Vec::new();
+        while let Some(j) = self.join()? {
+            if j.alias == alias || joins.iter().any(|o: &Join| o.alias == j.alias) {
+                return Err(Error::Syntax(format!("duplicate alias '{}': give each JOIN its own AS name", j.alias)));
+            }
+            joins.push(j);
+        }
+        if let Some(fields) = &fields {
+            // With joins, a bare main alias `(c, f)` selects that whole side.
+            let mut aliases: Vec<&str> = joins.iter().map(|j| j.alias.as_str()).collect();
+            if !joins.is_empty() {
+                aliases.push(&alias);
+            }
+            project::validate(fields, &aliases)?;
         }
 
         let filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
@@ -331,7 +425,7 @@ impl Parser {
             None
         };
         self.expect(Tok::Eof, "end of query")?;
-        Ok(Query { entity, alias, fields, from, filter, order_by, limit })
+        Ok(Query { entity, alias, fields, from, joins, filter, order_by, limit })
     }
 }
 

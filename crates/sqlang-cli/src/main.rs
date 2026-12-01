@@ -132,10 +132,10 @@ fn main() -> ExitCode {
     if flags.json {
         println!("{}", serde_json::to_string_pretty(&out.projected()).expect("serialize"));
     } else {
-        for r in &out.rows {
+        let header = |r: &sqlang_core::CodeNode| {
             let rel = r.file.strip_prefix(&cwd).unwrap_or(&r.file);
-            println!(
-                "// {}:{}:{}-{}:{} [{}] {}",
+            format!(
+                "{}:{}:{}-{}:{} [{}] {}",
                 rel.display(),
                 r.line,
                 r.column,
@@ -143,10 +143,28 @@ fn main() -> ExitCode {
                 r.end_column,
                 r.kind,
                 r.name
-            );
-            println!("{}\n", r.text);
+            )
+        };
+        match &out.joined {
+            None => {
+                for r in &out.rows {
+                    println!("// {}\n{}\n", header(r), r.text);
+                }
+            }
+            Some(j) => {
+                for (i, t) in j.tuples.iter().enumerate() {
+                    println!("// ── row {}", i + 1);
+                    for (alias, node) in j.aliases.iter().zip(t) {
+                        match node {
+                            Some(r) => println!("// {alias}: {}\n{}", header(r), r.text),
+                            None => println!("// {alias}: NULL"),
+                        }
+                    }
+                    println!();
+                }
+            }
         }
-        if out.rows.is_empty() {
+        if out.is_empty() {
             eprintln!("0 rows");
         }
     }

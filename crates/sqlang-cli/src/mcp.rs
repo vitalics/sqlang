@@ -93,7 +93,7 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>) -> Json {
                     row.remove("text");
                 }
             }
-            let body = json!({ "count": out.rows.len(), "rows": rows, "warnings": out.warnings });
+            let body = json!({ "count": out.len(), "rows": rows, "warnings": out.warnings });
             json!({
                 "content": [{ "type": "text", "text": body.to_string() }],
                 "structuredContent": body,

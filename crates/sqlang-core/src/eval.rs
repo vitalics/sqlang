@@ -4,17 +4,59 @@ use crate::Error;
 use crate::node::Value;
 use crate::query::{BinOp, Expr};
 
-/// Single-binding scope: the SELECT alias → current row.
+/// Alias → current row. One binding for plain queries, one per side for joins
+/// (an unmatched OUTER side is bound to `Null`).
 pub struct Scope<'a> {
-    pub alias: &'a str,
-    pub row: &'a Value,
+    pub bindings: &'a [(&'a str, &'a Value)],
+}
+
+impl<'a> Scope<'a> {
+    pub fn lookup(&self, name: &str) -> Option<&'a Value> {
+        self.bindings.iter().find(|(a, _)| *a == name).map(|(_, v)| *v)
+    }
+}
+
+/// Aliases an expression reads. Used to push WHERE parts down to one side
+/// and to pick a hash key for `ON a.x = b.y`.
+pub fn idents(expr: &Expr, out: &mut Vec<String>) {
+    match expr {
+        Expr::Literal(_) => {}
+        Expr::Ident(n) => {
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        Expr::Member(o, k) => {
+            idents(o, out);
+            idents(k, out);
+        }
+        Expr::Not(e) => idents(e, out),
+        Expr::Binary(_, l, r) => {
+            idents(l, out);
+            idents(r, out);
+        }
+    }
+}
+
+/// `a AND b AND c` → `[a, b, c]`.
+pub fn conjuncts(expr: &Expr) -> Vec<&Expr> {
+    match expr {
+        Expr::Binary(BinOp::And, l, r) => {
+            let mut v = conjuncts(l);
+            v.extend(conjuncts(r));
+            v
+        }
+        e => vec![e],
+    }
 }
 
 pub fn eval(expr: &Expr, scope: &Scope) -> Result<Value, Error> {
     Ok(match expr {
         Expr::Literal(v) => v.clone(),
-        Expr::Ident(name) if name == scope.alias => scope.row.clone(),
-        Expr::Ident(name) => return Err(Error::Eval(format!("unknown identifier '{name}'"))),
+        Expr::Ident(name) => match scope.lookup(name) {
+            Some(v) => v.clone(),
+            None => return Err(Error::Eval(format!("unknown identifier '{name}'"))),
+        },
         Expr::Member(obj, key) => eval(obj, scope)?.get(&eval(key, scope)?),
         Expr::Not(e) => Value::Bool(!eval(e, scope)?.truthy()),
         Expr::Binary(BinOp::And, l, r) => {
