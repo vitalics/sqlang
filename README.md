@@ -9,13 +9,14 @@ cargo run -p sqlang-cli -- "SELECT functionDefinition AS fn FROM '*.test.ts' WHE
 ## Syntax
 
 ```
-SELECT <entity> [AS alias] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
 ```
 
+- Field list: `SELECT call AS c (name, path, line, meta.modified) FROM ...`. Without it rows contain every field except `meta` and absolute `file`; `(*)` returns all. `WHERE` can use any field, selected or not.
 - Entities: `call`, `function`, `class`, `variable`, `functionDefinition` (= call + function), `*`.
-- Row fields: `kind`, `lang`, `name`, `args`, `text`, `file`, `line`, `column`, `endLine`, `endColumn` (1-based, columns in chars, end exclusive), `extra.<key>`.
+- Row fields: `kind`, `lang`, `name`, `args`, `text`, `path` (relative), `file` (absolute), `line`, `column`, `endLine`, `endColumn` (1-based, columns in chars, end exclusive), `extra.<key>`.
 - File metadata: `meta.path` (relative), `meta.size`, `meta.created`, `meta.modified` (ISO-8601 UTC, compare as strings: `f.meta.modified > '2026-11-01'`), `meta.mode` (`"644"`), `meta.rights` (`"rw-r--r--"`). Unix only for mode/rights; `null` when unavailable.
-- Operators: `=`/`==`/`===`, `!=`/`!==`, `<`, `>`, `<=`, `>=`, `AND`/`&&`, `OR`/`||`, `NOT`/`!`, `LIKE` (`%`, `_`).
+- Operators: `=`/`==`/`===`, `!=`/`!==`, `<`, `>`, `<=`, `>=`, `AND`/`&&`, `OR`/`||`, `NOT` (wraps the comparison: `NOT a = b`) / `!` (binds to operand), `LIKE` (`%`, `_`).
 - A glob without `/` matches by file name anywhere; `.gitignore` is respected.
 
 ## MCP
