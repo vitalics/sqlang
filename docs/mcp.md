@@ -25,23 +25,44 @@ The server searches its working directory unless a call passes `cwd`. `sqlang mc
 
 ## Tool: `query`
 
-Read-only (`readOnlyHint: true`). The tool description contains the full syntax, so the agent needs no extra docs; it costs ~400 tokens once per session.
+Read-only (`readOnlyHint: true`). The description holds the grammar, so the agent needs no extra docs. Both tools together cost ~530 tokens once per session.
 
 | Argument | Type | Default | Meaning |
 |---|---|---|---|
 | `sql` | string | required | SQL-lang query |
 | `cwd` | string | server cwd | Root directory to search |
 | `include_text` | bool | `true` | `false` drops `text` from every row |
+| `format` | `compact` \| `json` | `compact` | Response shape, see below |
 
-Response (`structuredContent`, also as JSON text in `content`):
+**`compact` (default)** is plain text shaped to save tokens. With no `text` selected, it is a table with rows grouped by file:
 
-```json
-{
-  "count": 1,
-  "rows": [{ "name": "test", "path": "js/source.test.ts", "line": 2 }],
-  "warnings": []
+```
+3 rows
+line:col	name
+src/api.ts
+  12:5	fetchUser
+  40:9	fetchUser
+src/app.ts
+  7:3	fetchUser
+! 1 file(s) skipped: fixtures/broken.ts
+```
+
+With `text` selected, it is one block per row:
+
+```
+1 rows
+
+src/api.ts:12
+export function fetchUser(id: string) {
+  return http.get(id);
 }
 ```
+
+- Nested fields are flattened (`meta.size`, `f.name` for JOINs), lists are compact JSON, and null is `-`.
+- Skipped files are listed by path only, at most 3.
+- No `structuredContent` is sent, so rows are not delivered twice.
+
+**`json`** returns `{"count", "rows", "warnings"}` as text and as `structuredContent`, for clients that parse results.
 
 Errors (bad syntax, unknown field) come back as `isError: true` with the message, so the agent can fix the query and retry.
 
@@ -54,6 +75,9 @@ Refactoring with `UPDATE`, `DELETE`, `INSERT`, `UPSERT` ([refactoring.md](refact
 | `sql` | string | required | Write statement |
 | `cwd` | string | server cwd | Root directory |
 | `apply` | bool | `false` | Write the changes |
+| `format` | `compact` \| `json` | `compact` | `compact`: a status line, warnings, then the diff as plain text |
+
+`format: json` returns:
 
 ```json
 { "applied": false, "edits": 3, "files": [{ "path": "src/a.ts", "edits": 3, "created": false }],

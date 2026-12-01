@@ -43,7 +43,7 @@ fn handshake_and_tool_list() {
 
 #[test]
 fn query_default_fields_no_meta() {
-    let r = session(&[call(1, json!({"sql":"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'simple test'"}))]);
+    let r = session(&[call(1, json!({"sql":"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'simple test'","format":"json"}))]);
     let res = &r[0]["result"]["structuredContent"];
     assert_eq!(res["count"], 1);
     assert_eq!(res["rows"][0]["path"], "js/source.test.ts");
@@ -55,7 +55,7 @@ fn query_default_fields_no_meta() {
 #[test]
 fn query_field_list_and_include_text_false() {
     let r = session(&[
-        call(1, json!({"sql":"SELECT call AS c (name, path, line, text) FROM '*.test.ts' LIMIT 1","include_text":false})),
+        call(1, json!({"sql":"SELECT call AS c (name, path, line, text) FROM '*.test.ts' LIMIT 1","include_text":false,"format":"json"})),
     ]);
     let row = &r[0]["result"]["structuredContent"]["rows"][0];
     assert_eq!(row, &json!({"name":"test","path":"js/source.test.ts","line":2}));
@@ -75,4 +75,28 @@ fn errors_are_tool_errors_not_crashes() {
     assert_eq!(r[2]["error"]["code"], -32602);
     assert_eq!(r[3]["error"]["code"], -32601);
     assert_eq!(r.len(), 4, "request without id is ignored");
+}
+
+#[test]
+fn compact_is_the_default_format() {
+    let r = session(&[
+        call(1, json!({"sql":"SELECT call AS c (path, line, column, name) FROM 'source.test.ts' WHERE c.name = 'test'"})),
+        call(2, json!({"sql":"SELECT call AS c (path, line, text) FROM 'source.test.ts' WHERE c.args[0] = 'simple test'"})),
+        call(3, json!({"sql":"SELECT call AS c FROM '*.nope'"})),
+        call(4, json!({"sql":"SELECT call FROM '*'","format":"xml"})),
+    ]);
+    let text = |i: usize| r[i]["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+    assert_eq!(text(0), "2 rows\nline:col\tname\njs/source.test.ts\n  2:1\ttest\n  4:1\ttest");
+    assert_eq!(text(1), "1 rows\n\njs/source.test.ts:2\ntest('simple test', (arg) => {expect(arg).toBeDefined()})");
+    assert_eq!(text(2), "0 rows");
+    assert!(r[0]["result"].get("structuredContent").is_none(), "compact: rows are not sent twice");
+    assert_eq!(r[3]["result"]["isError"], true);
+}
+
+#[test]
+fn tool_descriptions_stay_short() {
+    let r = session(&[json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})]);
+    let tools = r[0]["result"]["tools"].to_string();
+    // ~4 chars per token: keep both tools under ~500 tokens.
+    assert!(tools.len() < 2200, "tool descriptions grew to {} chars", tools.len());
 }

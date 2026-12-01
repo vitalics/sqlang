@@ -316,9 +316,9 @@ fn mcp_mutate_dry_run_apply_and_query_stays_read_only() {
     let sql = "UPDATE call AS c FROM '*.ts' SET c.name = 'fetchUser' WHERE c.name = 'getUser'";
     let reqs = [
         serde_json::json!({"jsonrpc":"2.0","id":0,"method":"tools/list"}),
-        call(1, "mutate", serde_json::json!({ "sql": sql })),
+        call(1, "mutate", serde_json::json!({ "sql": sql, "format": "json" })),
         call(2, "query", serde_json::json!({ "sql": sql })),
-        call(3, "mutate", serde_json::json!({ "sql": sql, "apply": true })),
+        call(3, "mutate", serde_json::json!({ "sql": sql, "apply": true, "format": "json" })),
     ];
     let mut child = Command::new(env!("CARGO_BIN_EXE_sqlang"))
         .arg("mcp")
@@ -344,4 +344,20 @@ fn mcp_mutate_dry_run_apply_and_query_stays_read_only() {
     assert_eq!(r[2]["result"]["isError"], true, "query tool refuses writes");
     assert_eq!(r[3]["result"]["structuredContent"]["applied"], true);
     assert_eq!(d.read("a.ts").matches("fetchUser(").count(), 3);
+}
+
+#[test]
+fn mcp_mutate_compact_is_plain_diff() {
+    use std::io::Write;
+    let d = dir();
+    let req = serde_json::json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mutate","arguments":{
+        "sql": "DELETE function AS f FROM '*.ts' WHERE f.name = 'unused'"}}});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sqlang")).arg("mcp").current_dir(&d.0)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(format!("{req}\n").as_bytes()).unwrap();
+    let out = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
+    let r: serde_json::Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+    let text = r["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.starts_with("dry run (apply=true to write): 1 edit(s) in 1 file(s)\n--- a/a.ts"), "{text}");
+    assert!(text.contains("\n-export function unused() {"));
 }

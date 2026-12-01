@@ -20,8 +20,10 @@ ap.add_argument("repo"); ap.add_argument("bin")
 ap.add_argument("--samples", type=int, default=5)
 ap.add_argument("--seed", type=int, default=42)
 ap.add_argument("--json")
+ap.add_argument("--format", default="compact", choices=["compact", "json"], help="MCP response format")
 a = ap.parse_args()
 ROOT, BIN = os.path.abspath(a.repo), os.path.abspath(a.bin)
+FORMAT = a.format
 enc = tiktoken.get_encoding("cl100k_base")
 tok = lambda s: len(enc.encode(s, disallowed_special=()))
 rng = random.Random(a.seed)
@@ -53,13 +55,15 @@ class Mcp:
         return json.loads(self.p.stdout.readline())["result"]
 
     def query(self, q):
-        args = {"sql": q}
+        args = {"sql": q} | ({"format": FORMAT} if FORMAT != "compact" else {})
         t0 = time.time()
         res = self.req("tools/call", {"name": "query", "arguments": args})
         ms = (time.time() - t0) * 1000
         assert not res["isError"], res["content"][0]["text"]
         # An empty answer would be cheap and useless: every sampled target exists.
-        assert res["structuredContent"]["count"] > 0, f"no rows for {q}"
+        text = res["content"][0]["text"]
+        count = res["structuredContent"]["count"] if "structuredContent" in res else int(text.split(" ", 1)[0])
+        assert count > 0, f"no rows for {q}"
         return tok(json.dumps(args)) + tok(res["content"][0]["text"]), ms
 
 

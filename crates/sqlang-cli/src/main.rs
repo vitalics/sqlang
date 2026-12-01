@@ -1,3 +1,4 @@
+mod compact;
 mod mcp;
 
 use std::path::PathBuf;
@@ -19,6 +20,7 @@ Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' 
 
 Flags:
   --json                      JSON rows (field list applies)
+  --compact                   token-lean text: table, or blocks when text is selected
   --stats                     print cache hits / misses to stderr
   --write                     apply UPDATE / DELETE / INSERT / UPSERT (default: dry run, prints a diff)
 Cache (like eslint --cache):
@@ -30,6 +32,7 @@ Cache (like eslint --cache):
 #[derive(Debug, Default)]
 pub struct Flags {
     pub json: bool,
+    pub compact: bool,
     pub stats: bool,
     pub write: bool,
     pub cache: bool,
@@ -45,6 +48,7 @@ impl Flags {
         while let Some(a) = it.next() {
             match a.as_str() {
                 "--json" => f.json = true,
+                "--compact" => f.compact = true,
                 "--stats" => f.stats = true,
                 "--write" => f.write = true,
                 "--cache" => f.cache = true,
@@ -142,6 +146,10 @@ fn main() -> ExitCode {
 
     for w in &out.warnings {
         eprintln!("warning: {w}");
+    }
+    if flags.compact {
+        println!("{}", compact::render(&out.projected(), &out.warnings));
+        return ExitCode::SUCCESS;
     }
     if flags.json {
         println!("{}", serde_json::to_string_pretty(&out.projected()).expect("serialize"));
