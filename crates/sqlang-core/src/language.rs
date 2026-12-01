@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::node::CodeNode;
+use crate::node::{Category, CodeNode};
 
 /// Extension point: one implementation per programming language.
 ///
@@ -13,8 +13,27 @@ pub trait Language: Send + Sync {
     /// File extensions handled by this backend, without the dot.
     fn extensions(&self) -> &'static [&'static str];
 
+    /// Every `kind` this backend can emit, with its portable category.
+    /// Kind names are usable as SELECT entities (`SELECT struct ...`).
+    fn kinds(&self) -> &'static [KindDef];
+
     /// Parse `source` and map its AST onto language-agnostic [`CodeNode`]s.
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String>;
+}
+
+/// A language-specific node kind, e.g. `struct` in category `type`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KindDef {
+    pub name: &'static str,
+    pub category: Category,
+    /// One line for docs / the MCP tool description.
+    pub doc: &'static str,
+}
+
+impl KindDef {
+    pub const fn new(name: &'static str, category: Category, doc: &'static str) -> Self {
+        KindDef { name, category, doc }
+    }
 }
 
 #[derive(Default)]
@@ -38,6 +57,17 @@ impl Registry {
             .iter()
             .find(|l| l.extensions().contains(&ext))
             .map(|l| l.as_ref())
+    }
+
+    /// Kind names from all backends, deduplicated, in registration order.
+    pub fn kind_names(&self) -> Vec<&'static str> {
+        let mut out: Vec<&'static str> = Vec::new();
+        for k in self.langs.iter().flat_map(|l| l.kinds()) {
+            if !out.contains(&k.name) {
+                out.push(k.name);
+            }
+        }
+        out
     }
 
     pub fn languages(&self) -> impl Iterator<Item = &dyn Language> {

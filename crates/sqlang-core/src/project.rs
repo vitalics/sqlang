@@ -7,14 +7,14 @@ use crate::node::{CodeNode, Value};
 
 /// Top-level row fields a projection may name.
 pub const FIELDS: &[&str] = &[
-    "kind", "lang", "name", "args", "text", "path", "file", "line", "column", "endLine",
+    "kind", "category", "lang", "name", "args", "generics", "text", "path", "file", "line", "column", "endLine",
     "endColumn", "meta", "extra",
 ];
 
 /// Returned when no field list is given. `meta` and absolute `file` are
 /// opt-in: they are large and rarely needed by agents.
 const DEFAULT: &[&str] = &[
-    "kind", "lang", "name", "args", "text", "path", "line", "column", "endLine", "endColumn",
+    "kind", "category", "lang", "name", "args", "generics", "text", "path", "line", "column", "endLine", "endColumn",
     "extra",
 ];
 
@@ -41,7 +41,8 @@ pub fn project(fields: Option<&[FieldPath]>, node: &CodeNode) -> Value {
         None => {
             for key in DEFAULT {
                 let v = &full[*key];
-                if *key == "extra" && matches!(v, Value::Map(m) if m.is_empty()) {
+                let empty = matches!(v, Value::Map(m) if m.is_empty()) || matches!(v, Value::List(l) if l.is_empty());
+                if (*key == "extra" || *key == "generics") && empty {
                     continue;
                 }
                 out.insert((*key).to_owned(), v.clone());

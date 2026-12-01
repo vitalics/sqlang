@@ -13,8 +13,12 @@ const TOOL_DESCRIPTION: &str = "\
 Query source code with SQL. Returns matching code blocks with exact locations.
 
 Syntax: SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, '<glob>'] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
-Entities: call, function, class, variable, functionDefinition (call + function), *
-Row fields: kind, lang, name, args (call: literal arg values; function: params), text,
+Entity = a portable category (works in every language) or a language-specific kind:
+  categories: call, function, type, variable, module, functionDefinition (call + function), *
+{KINDS}
+  Files of a language without that kind (e.g. class in Go) yield no rows.
+Row fields: kind, category, lang, name, args (call: literal arg values, callbacks as '<fn>'; function: params),
+  generics (type params / call type args), text,
   path (relative), line, column, endLine, endColumn (1-based, end exclusive), extra.<key> (language-specific),
   meta.path, meta.size, meta.created, meta.modified (ISO-8601 UTC), meta.mode ('644'), meta.rights ('rw-r--r--')
 Field list picks returned fields, e.g. (name, path, line, meta.modified); default = all except meta and file.
@@ -23,11 +27,29 @@ A glob without '/' matches by file name anywhere; .gitignore is respected.
 
 Example: SELECT call AS c FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] LIKE '%login%' LIMIT 5";
 
-fn tool_schema() -> Json {
+/// Per-language kinds, grouped by category: `  js: type = class, interface; ...`.
+fn kinds_help(registry: &Registry) -> String {
+    registry
+        .languages()
+        .map(|lang| {
+            let groups: Vec<String> = sqlang_core::Category::ALL
+                .iter()
+                .filter_map(|cat| {
+                    let names: Vec<_> = lang.kinds().iter().filter(|k| k.category == *cat).map(|k| k.name).collect();
+                    (!names.is_empty()).then(|| format!("{} = {}", cat.as_str(), names.join(", ")))
+                })
+                .collect();
+            format!("  {} kinds: {}", lang.id(), groups.join("; "))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn tool_schema(registry: &Registry) -> Json {
     json!({
         "name": "query",
         "title": "SQL-lang query",
-        "description": TOOL_DESCRIPTION,
+        "description": TOOL_DESCRIPTION.replace("{KINDS}", &kinds_help(registry)),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -92,7 +114,7 @@ fn handle(req: &Json, registry: &Registry) -> Option<Json> {
             })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": [tool_schema()] }),
+        "tools/list" => json!({ "tools": [tool_schema(registry)] }),
         "tools/call" => match params.get("name").and_then(Json::as_str) {
             Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry),
             other => {

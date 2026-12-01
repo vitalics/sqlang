@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use sqlang_core::{CodeNode, NodeKind, Value, parse, project};
+use sqlang_core::{Category, CodeNode, Value, parse, project};
 
 fn node() -> CodeNode {
     let mut meta = BTreeMap::new();
@@ -11,7 +11,9 @@ fn node() -> CodeNode {
     meta.insert("size".into(), Value::Num(10.0));
     meta.insert("rights".into(), Value::from("rw-r--r--"));
     CodeNode {
-        kind: NodeKind::Call,
+        kind: "call",
+        category: Category::Call,
+        generics: Vec::new(),
         lang: "js",
         name: "test".into(),
         args: vec![Value::from("x")],
@@ -42,7 +44,8 @@ fn default_excludes_meta_file_and_empty_extra() {
     let v = project(None, &node());
     assert_eq!(
         keys(&v),
-        ["args", "column", "endColumn", "endLine", "kind", "lang", "line", "name", "path", "text"]
+        ["args", "category", "column", "endColumn", "endLine", "kind", "lang", "line", "name", "path", "text"],
+        "empty generics / extra are omitted"
     );
     assert_eq!(v.get(&"path".into()), Value::from("src/a.ts"), "path is relative");
 }
@@ -78,4 +81,12 @@ fn star_returns_everything_including_meta_and_file() {
 fn missing_nested_key_is_null() {
     let v = project(Some(&fields("meta.nope")), &node());
     assert_eq!(v.get(&"meta".into()).get(&"nope".into()), Value::Null);
+}
+
+#[test]
+fn generics_returned_when_present() {
+    let mut n = node();
+    n.generics = vec!["T".into()];
+    let v = project(None, &n);
+    assert_eq!(v.get(&"generics".into()), Value::List(vec!["T".into()]));
 }

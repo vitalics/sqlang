@@ -10,7 +10,7 @@ sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
 
 | Crate | Owns | Depends on a parser? |
 |---|---|---|
-| `sqlang-core` | Query lexer / parser, evaluator, field selection, file walk (`ignore` + `globset`), parallel scan (`rayon`), file metadata, `Language` trait, `Registry` | No |
+| `sqlang-core` | `Category`, `KindDef`, query lexer / parser, evaluator, field selection, file walk (`ignore` + `globset`), parallel scan (`rayon`), file metadata, `Language` trait, `Registry` | No |
 | `sqlang-lang-js` | JS / TS / JSX / TSX → rows, via [oxc](https://oxc.rs) | oxc |
 | `sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` | No |
 
@@ -51,13 +51,24 @@ Add `sqlang-lang-py = { path = "crates/sqlang-lang-py" }` to `[workspace.depende
 ```rust
 use std::collections::BTreeMap;
 use std::path::Path;
-use sqlang_core::{CodeNode, Language, LineIndex, NodeKind, Value};
+use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value};
 
 pub struct Python;
+
+/// Every kind this backend emits. Names follow docs/kinds.md.
+const KINDS: &[KindDef] = &[
+    KindDef::new("call", Category::Call, "call"),
+    KindDef::new("function", Category::Function, "def at module level"),
+    KindDef::new("method", Category::Function, "def inside a class"),
+    KindDef::new("lambda", Category::Function, "lambda"),
+    KindDef::new("class", Category::Type, "class"),
+    KindDef::new("variable", Category::Variable, "assignment"),
+];
 
 impl Language for Python {
     fn id(&self) -> &'static str { "py" }
     fn extensions(&self) -> &'static [&'static str] { &["py", "pyi"] }
+    fn kinds(&self) -> &'static [KindDef] { KINDS }
 
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         let ast = my_python_parser::parse(source).map_err(|e| e.to_string())?;
@@ -67,10 +78,12 @@ impl Language for Python {
             let (line, column) = lines.position(def.start);
             let (end_line, end_column) = lines.position(def.end);
             out.push(CodeNode {
-                kind: NodeKind::Function,
+                kind: if def.in_class { "method" } else { "function" },
+                category: Category::Function,
                 lang: "py",
                 name: def.name.clone(),
                 args: def.params.iter().map(|p| Value::from(p.as_str())).collect(),
+                generics: def.type_params.iter().map(|t| t.source.clone()).collect(), // PEP 695
                 text: source[def.start..def.end].to_owned(),
                 file: path.to_path_buf(),
                 line, column, end_line, end_column,
@@ -85,7 +98,9 @@ impl Language for Python {
 
 Rules for `extract`:
 
-- **Map to the shared kinds.** Use `Call`, `Function`, `Class`, `Variable`, picking the closest kind (Python `def` → `Function`, Rust `fn` → `Function`, Go method → `Function`). This keeps queries portable across languages.
+- **Declare every kind in `kinds()`** and emit only declared kinds. A test should check this (see `every_emitted_kind_is_declared` in `tests/kinds.rs`).
+- **Name kinds by the convention in [kinds.md](kinds.md).** Reuse `struct`, `method`, `interface` and so on wherever the concept matches. Pick the category that fits: Rust `struct` → `Type`, `impl` → `Module`, `macro_rules!` call → `Call`. The category is what keeps queries portable.
+- **Fill `generics`** with the source text of each type parameter, constraints included.
 - **Use the `args` conventions.** Literals become values, callbacks / lambdas become `"<fn>"`, anything else becomes its source text. See [fields.md](fields.md#call-arguments).
 - **Get positions from `LineIndex::position(byte_offset)`.** It returns 1-based line and char column. Pass the end offset as is (exclusive).
 - **Put language-only data in `extra`**, never in new top-level fields.

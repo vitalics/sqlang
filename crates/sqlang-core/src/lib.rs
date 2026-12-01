@@ -15,8 +15,8 @@ use globset::{Glob, GlobSetBuilder};
 use ignore::WalkBuilder;
 use rayon::prelude::*;
 
-pub use language::{Language, Registry};
-pub use node::{CodeNode, LineIndex, NodeKind, Value};
+pub use language::{KindDef, Language, Registry};
+pub use node::{Category, CodeNode, LineIndex, Value};
 pub use project::{FIELDS, FieldPath, project};
 pub use query::{BinOp, Dir, Expr, Query, parse};
 
@@ -26,27 +26,47 @@ pub enum Error {
     Syntax(String),
     #[error("EvalError: {0}")]
     Eval(String),
-    #[error("unknown entity '{0}'. Known: call, function, functionDefinition, class, variable, *")]
-    UnknownEntity(String),
-    #[error("unknown field '{0}'. Known: *, kind, lang, name, args, text, path, file, line, column, endLine, endColumn, meta[.<key>], extra[.<key>]")]
+    #[error("unknown entity '{0}'. Categories: call, function, type, variable, module, functionDefinition, *. Kinds: {1}")]
+    UnknownEntity(String, String),
+    #[error("unknown field '{0}'. Known: *, kind, category, lang, name, args, generics, text, path, file, line, column, endLine, endColumn, meta[.<key>], extra[.<key>]")]
     UnknownField(String),
     #[error("bad glob '{0}': {1}")]
     Glob(String, String),
 }
 
-/// Entity name in SELECT → node kinds it matches.
-fn entity_kinds(entity: &str) -> Option<&'static [NodeKind]> {
-    use NodeKind::*;
-    Some(match entity {
-        "call" => &[Call],
-        "function" => &[Function],
-        // `functionDefenition` kept as alias for the spelling in the original spec.
-        "functionDefinition" => &[Call, Function],
-        "class" => &[Class],
-        "variable" => &[Variable],
-        "*" => &[Call, Function, Class, Variable],
-        _ => return None,
-    })
+/// What a SELECT entity matches.
+#[derive(Debug, Clone)]
+enum Entity {
+    /// Portable categories: `type`, `function`, `functionDefinition`, `*`.
+    Categories(Vec<Category>),
+    /// One language-specific kind: `struct`, `interface`, `method`.
+    Kind(String),
+}
+
+impl Entity {
+    /// Categories win over kinds with the same name (`function` = every
+    /// callable definition, including methods and arrows).
+    fn resolve(name: &str, registry: &Registry) -> Result<Entity, Error> {
+        use Category::*;
+        let cats = match name {
+            "*" => Category::ALL.to_vec(),
+            // `functionDefenition` kept as alias for the spelling in the original spec.
+            "functionDefinition" | "functionDefenition" => vec![Call, Function],
+            _ => match Category::parse(name) {
+                Some(c) => vec![c],
+                None if registry.kind_names().contains(&name) => return Ok(Entity::Kind(name.to_owned())),
+                None => return Err(Error::UnknownEntity(name.to_owned(), registry.kind_names().join(", "))),
+            },
+        };
+        Ok(Entity::Categories(cats))
+    }
+
+    fn matches(&self, node: &CodeNode) -> bool {
+        match self {
+            Entity::Categories(c) => c.contains(&node.category),
+            Entity::Kind(k) => node.kind == k,
+        }
+    }
 }
 
 /// Result of a run: matched rows plus non-fatal per-file parse errors.
@@ -74,7 +94,7 @@ enum FileResult {
     Error(Error),
 }
 
-fn scan_file(q: &Query, kinds: &[NodeKind], lang: &dyn Language, file: &Path, cwd: &Path) -> FileResult {
+fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, cwd: &Path) -> FileResult {
     let file_meta = match std::fs::metadata(file) {
         Ok(md) => meta::file_meta(file, cwd, &md),
         Err(e) => return FileResult::Warning(format!("{}: {e}", file.display())),
@@ -89,7 +109,7 @@ fn scan_file(q: &Query, kinds: &[NodeKind], lang: &dyn Language, file: &Path, cw
     };
     let mut rows = Vec::new();
     for mut node in nodes {
-        if !kinds.contains(&node.kind) {
+        if !entity.matches(&node) {
             continue;
         }
         node.meta = file_meta.clone();
@@ -115,7 +135,7 @@ pub fn execute(src: &str, registry: &Registry, cwd: &Path) -> Result<Output, Err
 }
 
 pub fn run(q: &Query, registry: &Registry, cwd: &Path) -> Result<Output, Error> {
-    let kinds = entity_kinds(&q.entity).ok_or_else(|| Error::UnknownEntity(q.entity.clone()))?;
+    let entity = Entity::resolve(&q.entity, registry)?;
 
     // Pattern without '/' matches by file name anywhere (like `*.test.ts`).
     let mut builder = GlobSetBuilder::new();
@@ -145,7 +165,7 @@ pub fn run(q: &Query, registry: &Registry, cwd: &Path) -> Result<Output, Error> 
         // `collect` on an indexed parallel iterator keeps file order.
         let results: Vec<FileResult> = batch
             .par_iter()
-            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, kinds, lang, file, cwd)))
+            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, &entity, lang, file, cwd)))
             .collect();
         for res in results {
             match res {

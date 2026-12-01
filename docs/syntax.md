@@ -12,14 +12,18 @@ Keywords are case-insensitive. A trailing `;` is allowed. `-- comment` runs to e
 
 ## Entities
 
+An entity is either a portable **category** or a language-specific **kind**. Details and the per-language table are in [kinds.md](kinds.md).
+
 | Entity | Matches |
 |---|---|
-| `call` | Function / method calls: `test('x', ...)`, `a.b.c()` |
-| `function` | Function declarations, function expressions, arrow functions, class methods |
-| `class` | Class declarations and class expressions |
+| `call` | Calls: `test('x', ...)`, `a.b.c()` |
+| `function` | Every callable definition: functions, methods, arrows |
+| `type` | Every type definition: class, interface, enum, type alias (struct, trait... in other languages) |
 | `variable` | Variable declarators (`const x = ...`, destructuring included) |
+| `module` | Namespaces, ambient modules |
 | `functionDefinition` | `call` + `function` (alias: `functionDefenition`) |
-| `*` | Everything above |
+| `*` | All categories |
+| a kind | One language-specific kind. JS / TS: `function`, `arrow`, `method`, `class`, `interface`, `enum`, `typeAlias`, `variable`, `namespace`, `module` |
 
 Without `AS`, the alias is the entity name: `SELECT call FROM '*.ts' WHERE call.name = 'test'`.
 
@@ -81,10 +85,16 @@ SELECT call AS c FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = 'simple 
 SELECT function AS f (path, line, column) FROM '*.ts' WHERE f.name = 'normalizePath'
 
 -- all async arrow functions
-SELECT function AS f (name, path, line) FROM '*.ts' WHERE f.extra.arrow AND f.extra.async
+SELECT arrow AS f (name, path, line) FROM '*.ts' WHERE f.extra.async
 
 -- functions in large files, biggest file first
 SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 10000 ORDER BY f.meta.size DESC
 ```
 
 Not supported yet: arithmetic (`+`, `-`), `IN (...)`, `GROUP BY` / `COUNT`, joins.
+
+-- generic interfaces whose first type parameter is constrained
+SELECT interface AS i (name, generics, path, line) FROM '*.ts' WHERE i.generics[0] LIKE '% extends %'
+
+-- classes extending a base class
+SELECT class AS c (name, path, line) FROM '*.ts' WHERE c.extra.extends LIKE 'Base%'

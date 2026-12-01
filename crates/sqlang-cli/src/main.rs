@@ -59,7 +59,7 @@ fn main() -> ExitCode {
                 r.column,
                 r.end_line,
                 r.end_column,
-                r.kind.as_str(),
+                r.kind,
                 r.name
             );
             println!("{}\n", r.text);

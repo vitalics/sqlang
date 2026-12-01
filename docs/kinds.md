@@ -1,0 +1,88 @@
+# Categories and kinds
+
+Languages differ: TypeScript has `interface`, Rust has `struct` and `trait`, Go has no classes. SQL-lang uses two levels:
+
+| Level | Owned by | Set | Field |
+|---|---|---|---|
+| **Category** | core | fixed: `call`, `function`, `type`, `variable`, `module` | `category` |
+| **Kind** | each language backend | open: `class`, `struct`, `interface`, `trait`, `method`, ... | `kind` |
+
+Every kind belongs to exactly one category.
+
+## In queries
+
+```sql
+SELECT type FROM '*'          -- classes, structs, interfaces, enums... in every language
+SELECT struct FROM '*'        -- only structs (Rust, Go, C#); TS files yield no rows*
+SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
+```
+
+- An entity is resolved as a **category first**, then as a kind. `function` is the category, so it also matches `method` and `arrow`.
+- A kind no registered language declares is an error that lists the known kinds. \*So with only the JS / TS backend, `SELECT struct` is an error until a Rust / Go / C# backend is added.
+- A kind that only some languages have matches nothing in the others. That is not an error.
+- `functionDefinition` = `call` + `function` categories. `*` = all categories.
+
+## Categories
+
+| Category | Contains |
+|---|---|
+| `call` | Invocations: function and method calls, macro calls |
+| `function` | Callable definitions: functions, methods, lambdas, closures, constructors |
+| `type` | Type definitions: class, struct, interface, trait, enum, union, record, type alias |
+| `variable` | Bindings: variables, constants, statics |
+| `module` | Scopes that group code: module, namespace, package, `impl` block |
+
+## Kinds by language
+
+✅ = implemented. The other rows are the **naming convention** for future backends, so that `SELECT struct` means the same thing everywhere.
+
+| Kind | Category | JS / TS ✅ | Rust | Go | C# | Java | Python |
+|---|---|---|---|---|---|---|---|
+| `call` | call | `f()` | `f()` | `f()` | `F()` | `f()` | `f()` |
+| `macro` | call | | `m!()` | | | | |
+| `function` | function | `function f` | `fn` | `func` | local function | | `def` |
+| `method` | function | class / object method | `fn` in `impl` | `func (r T)` | method | method | `def` in class |
+| `arrow` | function | `() => {}` | | | | | |
+| `lambda` | function | | | `func` literal | `x => ...` | `x -> ...` | `lambda` |
+| `closure` | function | | `\|x\| ...` | | | | |
+| `constructor` | function | | | | ctor | ctor | |
+| `class` | type | `class` | | | `class` | `class` | `class` |
+| `struct` | type | | `struct` | `struct` | `struct` | | |
+| `interface` | type | `interface` | | `interface` | `interface` | `interface` | |
+| `trait` | type | | `trait` | | | | |
+| `enum` | type | `enum` | `enum` | | `enum` | `enum` | |
+| `union` | type | | `union` | | | | |
+| `record` | type | | | | `record` | `record` | |
+| `typeAlias` | type | `type X =` | `type X =` | `type X =` | `using X =` | | `type X =` |
+| `variable` | variable | `const` / `let` / `var` | `let` | `var`, `:=` | local | local | assignment |
+| `constant` | variable | | `const` | `const` | `const` | | |
+| `static` | variable | | `static` | | | | |
+| `field` | variable | | struct field | struct field | field | field | |
+| `module` | module | `declare module 'x'` | `mod` | | | | module file |
+| `namespace` | module | `namespace` | | | `namespace` | | |
+| `package` | module | | | `package` | | `package` | |
+| `impl` | module | | `impl` | | | | |
+
+Conventions:
+
+- Use an existing kind name when the concept matches, even if the language spells it differently (Go `func (r T) M()` → `method`).
+- Add a new kind only for a concept that has no equivalent (`trait`, `macro`).
+- Kind names are camelCase, singular.
+
+## Generics
+
+`generics` is a list of strings with the source text of each parameter, so constraints and defaults are kept:
+
+| Source | `generics` |
+|---|---|
+| `interface Repo<T, K extends keyof T = keyof T>` | `["T", "K extends keyof T = keyof T"]` |
+| `fn map<T: Clone, 'a>(...)` (Rust) | `["T: Clone", "'a"]` |
+| `func Map[K comparable, V any]` (Go) | `["K comparable", "V any"]` |
+| `useState<string \| null>(null)` (call) | `["string \| null"]`: type **arguments** on calls |
+
+```sql
+SELECT type AS t (name, generics) FROM '*.ts' WHERE t.generics.length > 0
+SELECT * AS x FROM '*.ts' WHERE x.generics[0] LIKE '% extends %'
+```
+
+Empty `generics` is omitted from output.

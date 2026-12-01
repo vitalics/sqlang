@@ -14,8 +14,8 @@ fn spec_example_returns_the_test_block() {
 
 #[test]
 fn call_entity_matches_calls_only() {
-    let out = run("SELECT call AS c FROM '*.ts'");
-    assert!(out.rows.iter().all(|r| r.kind.as_str() == "call"));
+    let out = run("SELECT call AS c FROM 'source.test.ts'");
+    assert!(out.rows.iter().all(|r| r.category == sqlang_core::Category::Call));
     let names: Vec<_> = out.rows.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(
         names,
@@ -25,13 +25,13 @@ fn call_entity_matches_calls_only() {
 
 #[test]
 fn function_entity_gets_names_and_params() {
-    let out = run("SELECT function AS f FROM '*.ts' WHERE f.name = 'helper'");
+    let out = run("SELECT function AS f FROM 'source.test.ts' WHERE f.name = 'helper'");
     assert_eq!(out.rows[0].args, vec![Value::from("a: number"), Value::from("b: number")]);
 }
 
 #[test]
 fn arrow_function_named_after_variable() {
-    let out = run("SELECT function AS f FROM '*.ts' WHERE f.name = 'double' AND f.extra.arrow");
+    let out = run("SELECT arrow AS f FROM 'source.test.ts' WHERE f.name = 'double'");
     assert_eq!(out.rows.len(), 1);
 }
 
@@ -44,7 +44,7 @@ fn like_and() {
 
 #[test]
 fn or_not_and_parentheses() {
-    let out = run("SELECT * AS x FROM '*.ts' WHERE (x.kind = 'class' OR x.kind = 'variable') AND NOT x.name = 'nope'");
+    let out = run("SELECT * AS x FROM 'source.test.ts' WHERE (x.kind = 'class' OR x.kind = 'variable') AND NOT x.name = 'nope'");
     assert_eq!(out.rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["double", "<anonymous>"]);
 }
 
@@ -62,15 +62,15 @@ fn glob_without_match_returns_nothing() {
 #[test]
 fn unknown_identifier_in_where_is_an_error() {
     let reg = sqlang_core::Registry::new().register(sqlang_lang_js::JavaScript);
-    let e = sqlang_core::execute("SELECT call AS c FROM '*.ts' WHERE x.name = 'a'", &reg, &common::examples()).unwrap_err();
+    let e = sqlang_core::execute("SELECT call AS c FROM 'source.test.ts' WHERE x.name = 'a'", &reg, &common::examples()).unwrap_err();
     assert!(e.to_string().contains("unknown identifier 'x'"), "{e}");
 }
 
 #[test]
 fn callback_args_are_collapsed() {
-    let out = run("SELECT call AS c FROM '*.ts' WHERE c.name = 'test' LIMIT 1");
+    let out = run("SELECT call AS c FROM 'source.test.ts' WHERE c.name = 'test' LIMIT 1");
     assert_eq!(out.rows[0].args, [Value::from("simple test"), Value::from("<fn>")]);
-    let out = run("SELECT call AS c FROM '*.ts' WHERE c.name = 'describe'");
+    let out = run("SELECT call AS c FROM 'source.test.ts' WHERE c.name = 'describe'");
     assert_eq!(out.rows[0].args[1], Value::from("<fn>"), "function expression too");
     // `text` still has the full code.
     assert!(out.rows[0].text.contains("register(class {}"));
@@ -78,7 +78,7 @@ fn callback_args_are_collapsed() {
 
 #[test]
 fn literal_and_other_args() {
-    let out = run("SELECT call AS c FROM '*.ts' WHERE c.name = 'register'");
+    let out = run("SELECT call AS c FROM 'source.test.ts' WHERE c.name = 'register'");
     assert_eq!(
         out.rows[0].args,
         [Value::from("<class>"), Value::Num(42.0), Value::from("tpl"), Value::from("{ a: 1 }")]
@@ -87,7 +87,7 @@ fn literal_and_other_args() {
 
 #[test]
 fn query_by_placeholder() {
-    let out = run("SELECT call AS c FROM '*.ts' WHERE c.args[1] = '<fn>'");
+    let out = run("SELECT call AS c FROM 'source.test.ts' WHERE c.args[1] = '<fn>'");
     let names: Vec<_> = out.rows.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, ["test", "test", "describe"]);
 }

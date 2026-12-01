@@ -38,8 +38,8 @@ claude mcp add sqlang -- sqlang mcp     # optional: MCP server for Claude Code
 SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
 ```
 
-- **Entities:** `call`, `function`, `class`, `variable`, `functionDefinition` (call + function), `*`
-- **Fields:** `kind`, `lang`, `name`, `args`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*` (size, created, modified, mode, rights)
+- **Entities:** portable categories `call`, `function`, `type`, `variable`, `module`, or a language kind such as `class`, `interface`, `method`, `struct` ([kinds](docs/kinds.md))
+- **Fields:** `kind`, `category`, `lang`, `name`, `args`, `generics`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*` (size, created, modified, mode, rights)
 - **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `AND` `OR` `NOT`, plus JS forms `===` `&&` `||` `!`
 - **Field list** `(name, path, line)` picks what comes back. The default is everything except `meta`.
 
@@ -48,6 +48,7 @@ SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [O
 | | |
 |---|---|
 | [Syntax](docs/syntax.md) | Grammar, operators, globs, errors |
+| [Kinds](docs/kinds.md) | Categories vs language kinds, cross-language naming, generics |
 | [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
 | [MCP](docs/mcp.md) | Agent setup, the `query` tool, writing cheap queries |
 | [Languages](docs/languages.md) | Architecture, adding a language backend |

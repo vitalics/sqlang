@@ -68,36 +68,60 @@ impl From<String> for Value {
     }
 }
 
-/// Language-agnostic node kinds. Every backend maps its AST onto these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Portable, language-agnostic grouping of node kinds. Fixed set owned by the
+/// core, so `SELECT type ...` works the same in every language.
+/// Language-specific kinds (`class`, `struct`, `trait`, ...) map onto these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum NodeKind {
+pub enum Category {
+    /// Function / method / macro invocation.
     Call,
+    /// Anything callable that is defined: function, method, lambda, closure.
     Function,
-    Class,
+    /// Type definitions: class, struct, interface, trait, enum, union, type alias.
+    Type,
+    /// Bindings: variables, constants, fields declared as statements.
     Variable,
+    /// Grouping scopes: module, namespace, package, impl block.
+    Module,
 }
 
-impl NodeKind {
+impl Category {
+    pub const ALL: [Category; 5] =
+        [Category::Call, Category::Function, Category::Type, Category::Variable, Category::Module];
+
     pub fn as_str(self) -> &'static str {
         match self {
-            NodeKind::Call => "call",
-            NodeKind::Function => "function",
-            NodeKind::Class => "class",
-            NodeKind::Variable => "variable",
+            Category::Call => "call",
+            Category::Function => "function",
+            Category::Type => "type",
+            Category::Variable => "variable",
+            Category::Module => "module",
         }
+    }
+
+    pub fn parse(s: &str) -> Option<Category> {
+        Category::ALL.into_iter().find(|c| c.as_str() == s)
     }
 }
 
 /// One row of the virtual table produced from source files.
 #[derive(Debug, Clone, Serialize)]
 pub struct CodeNode {
-    pub kind: NodeKind,
+    /// Language-specific kind, one of the backend's [`crate::KindDef`] names
+    /// (`class`, `struct`, `interface`, `method`, ...).
+    pub kind: &'static str,
+    /// Portable category of `kind`.
+    pub category: Category,
     /// Language id of the backend that produced the node (e.g. "js").
     pub lang: &'static str,
     pub name: String,
     /// Call: literal values of arguments (or source text). Function: parameter names.
     pub args: Vec<Value>,
+    /// Generic type parameters on definitions (`["T", "K extends keyof T"]`),
+    /// explicit type arguments on calls (`foo<string>()` → `["string"]`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub generics: Vec<String>,
     pub text: String,
     pub file: PathBuf,
     /// 1-based line / column (column counted in chars) of the first char.
@@ -118,10 +142,12 @@ pub struct CodeNode {
 impl CodeNode {
     pub fn to_value(&self) -> Value {
         let mut m = BTreeMap::new();
-        m.insert("kind".into(), self.kind.as_str().into());
+        m.insert("kind".into(), self.kind.into());
+        m.insert("category".into(), self.category.as_str().into());
         m.insert("lang".into(), self.lang.into());
         m.insert("name".into(), self.name.clone().into());
         m.insert("args".into(), Value::List(self.args.clone()));
+        m.insert("generics".into(), Value::List(self.generics.iter().map(|g| g.as_str().into()).collect()));
         m.insert("text".into(), self.text.clone().into());
         let file = self.file.to_string_lossy().into_owned();
         // Relative path (filled from meta by the core); absolute file as fallback.

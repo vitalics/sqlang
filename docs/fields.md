@@ -4,10 +4,12 @@ Every match is one row. All languages produce the same fields.
 
 | Field | Type | Description |
 |---|---|---|
-| `kind` | string | `call`, `function`, `class`, `variable` |
+| `kind` | string | Language-specific kind: `call`, `method`, `class`, `interface`, ... ([kinds.md](kinds.md)) |
+| `category` | string | Portable category: `call`, `function`, `type`, `variable`, `module` |
 | `lang` | string | Backend id, e.g. `js` |
 | `name` | string | Call: callee text (`expect(a).toBe`). Function / class / variable: its name, `<anonymous>` if none |
 | `args` | list | Call: argument values. Function: parameter source (`a: number`) |
+| `generics` | list | Type parameters on definitions (`["T", "K extends keyof T"]`), type arguments on calls. Omitted when empty |
 | `text` | string | Full source of the node |
 | `path` | string | File path relative to the working directory |
 | `file` | string | Absolute file path (not returned by default) |
@@ -47,11 +49,15 @@ Dates compare as strings: `WHERE f.meta.modified > '2026-11-01'`.
 
 JS / TS backend:
 
-| Field | On | Meaning |
+| Field | On kinds | Meaning |
 |---|---|---|
-| `extra.async` | `function` | `async` function |
-| `extra.generator` | `function` (non-arrow) | `function*` |
-| `extra.arrow` | `function` | Arrow function |
+| `extra.async` | `function`, `method`, `arrow` | `async` |
+| `extra.generator` | `function`, `method` | `function*` |
+| `extra.extends` | `class` | Base class with type arguments: `"Base<T>"` |
+| `extra.extends` | `interface` | List: `["Base", "Disposable"]` |
+| `extra.implements` | `class` | List: `["Repo<T>", "Iterable<T>"]` |
+| `extra.abstract` | `class` | `abstract class` |
+| `extra.const` | `enum` | `const enum` |
 
 Empty `extra` is omitted from output.
 
