@@ -1,0 +1,18 @@
+[package]
+name = "sqlang-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "sqlang"
+path = "src/main.rs"
+
+[features]
+default = ["lang-js"]
+lang-js = ["dep:sqlang-lang-js"]
+
+[dependencies]
+sqlang-core.workspace = true
+sqlang-lang-js = { workspace = true, optional = true }
+serde_json.workspace = true

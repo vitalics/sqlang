@@ -1,0 +1,155 @@
+use std::cmp::Ordering;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+use serde::Serialize;
+
+/// Dynamic value used by WHERE / ORDER BY evaluation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    #[serde(serialize_with = "num")]
+    Num(f64),
+    Str(String),
+    List(Vec<Value>),
+    Map(BTreeMap<String, Value>),
+}
+
+/// Integral numbers serialize without `.0` (`229`, not `229.0`).
+fn num<S: serde::Serializer>(n: &f64, s: S) -> Result<S::Ok, S::Error> {
+    if n.fract() == 0.0 && n.abs() < 9.0e15 { s.serialize_i64(*n as i64) } else { s.serialize_f64(*n) }
+}
+
+impl Value {
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Num(n) => *n != 0.0 && !n.is_nan(),
+            Value::Str(s) => !s.is_empty(),
+            Value::List(_) | Value::Map(_) => true,
+        }
+    }
+
+    /// JS-like member access: `obj.key`, `list[0]`, `.length`.
+    pub fn get(&self, key: &Value) -> Value {
+        match (self, key) {
+            (Value::List(items), Value::Num(i)) if *i >= 0.0 => {
+                items.get(*i as usize).cloned().unwrap_or(Value::Null)
+            }
+            (Value::List(items), Value::Str(k)) if k == "length" => Value::Num(items.len() as f64),
+            (Value::Str(s), Value::Str(k)) if k == "length" => Value::Num(s.chars().count() as f64),
+            (Value::Map(m), Value::Str(k)) => m.get(k).cloned().unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    }
+
+    /// Ordering only between same-typed scalars; anything else is incomparable.
+    pub fn compare(&self, other: &Value) -> Option<Ordering> {
+        match (self, other) {
+            (Value::Num(a), Value::Num(b)) => a.partial_cmp(b),
+            (Value::Str(a), Value::Str(b)) => Some(a.cmp(b)),
+            (Value::Bool(a), Value::Bool(b)) => Some(a.cmp(b)),
+            _ => None,
+        }
+    }
+}
+
+impl From<&str> for Value {
+    fn from(s: &str) -> Self {
+        Value::Str(s.to_owned())
+    }
+}
+impl From<String> for Value {
+    fn from(s: String) -> Self {
+        Value::Str(s)
+    }
+}
+
+/// Language-agnostic node kinds. Every backend maps its AST onto these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NodeKind {
+    Call,
+    Function,
+    Class,
+    Variable,
+}
+
+impl NodeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            NodeKind::Call => "call",
+            NodeKind::Function => "function",
+            NodeKind::Class => "class",
+            NodeKind::Variable => "variable",
+        }
+    }
+}
+
+/// One row of the virtual table produced from source files.
+#[derive(Debug, Clone, Serialize)]
+pub struct CodeNode {
+    pub kind: NodeKind,
+    /// Language id of the backend that produced the node (e.g. "js").
+    pub lang: &'static str,
+    pub name: String,
+    /// Call: literal values of arguments (or source text). Function: parameter names.
+    pub args: Vec<Value>,
+    pub text: String,
+    pub file: PathBuf,
+    /// 1-based line / column (column counted in chars) of the first char.
+    pub line: usize,
+    pub column: usize,
+    /// 1-based position just past the last char (exclusive end).
+    pub end_line: usize,
+    pub end_column: usize,
+    /// File metadata, filled by the core (backends leave it empty).
+    /// Reachable as `alias.meta.<key>`: path, size, created, modified, mode, rights.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub meta: BTreeMap<String, Value>,
+    /// Language-specific fields, reachable as `alias.extra.<key>`.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+impl CodeNode {
+    pub fn to_value(&self) -> Value {
+        let mut m = BTreeMap::new();
+        m.insert("kind".into(), self.kind.as_str().into());
+        m.insert("lang".into(), self.lang.into());
+        m.insert("name".into(), self.name.clone().into());
+        m.insert("args".into(), Value::List(self.args.clone()));
+        m.insert("text".into(), self.text.clone().into());
+        m.insert("file".into(), self.file.to_string_lossy().into_owned().into());
+        m.insert("line".into(), Value::Num(self.line as f64));
+        m.insert("column".into(), Value::Num(self.column as f64));
+        m.insert("endLine".into(), Value::Num(self.end_line as f64));
+        m.insert("endColumn".into(), Value::Num(self.end_column as f64));
+        m.insert("meta".into(), Value::Map(self.meta.clone()));
+        m.insert("extra".into(), Value::Map(self.extra.clone()));
+        Value::Map(m)
+    }
+}
+
+/// Converts byte offsets to 1-based (line, column). Shared helper for backends.
+pub struct LineIndex<'s> {
+    src: &'s str,
+    starts: Vec<usize>,
+}
+
+impl<'s> LineIndex<'s> {
+    pub fn new(src: &'s str) -> Self {
+        let mut starts = vec![0];
+        starts.extend(src.match_indices('\n').map(|(i, _)| i + 1));
+        LineIndex { src, starts }
+    }
+
+    pub fn position(&self, offset: usize) -> (usize, usize) {
+        let line = self.starts.partition_point(|&s| s <= offset);
+        let column = self.src[self.starts[line - 1]..offset].chars().count() + 1;
+        (line, column)
+    }
+}
