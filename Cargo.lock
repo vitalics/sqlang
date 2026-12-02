@@ -975,6 +975,8 @@ dependencies = [
 name = "sqlang-cli"
 version = "0.1.0"
 dependencies = [
+ "protobuf",
+ "scip",
  "serde_json",
  "sqlang-core",
  "sqlang-lang-csharp",

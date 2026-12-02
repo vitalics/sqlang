@@ -27,3 +27,7 @@ sqlang-lang-csharp = { workspace = true, optional = true }
 sqlang-lang-docker = { workspace = true, optional = true }
 sqlang-scip.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+scip = "0.10"
+protobuf = "3"
