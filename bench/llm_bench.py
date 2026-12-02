@@ -7,6 +7,9 @@ Each run is `claude -p` with user settings, hooks, skills and other MCP
 servers disabled, so the only difference between modes is the toolset:
   grep    Grep, Glob, Read
   sqlang  mcp__sqlang__query (no Grep / Glob / Read)
+  cli     Bash restricted to the sqlang binary; the syntax is given in the
+          system prompt, as a short CLAUDE.md section would (no MCP schema,
+          no ToolSearch turn)
 Costs real money: every run is billed to the logged-in account.
 """
 import argparse, json, os, re, subprocess, sys, tempfile, time
@@ -51,7 +54,7 @@ def run(prompt, mode):
     cmd = ["claude", "-p", "--output-format", "json", "--no-session-persistence",
            "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
            "--model", a.model, "--max-turns", str(a.max_turns),
-           "--append-system-prompt", SYSTEM,
+           "--append-system-prompt", SYSTEM + ("\n\n" + m["system"] if m.get("system") else ""),
            # `=` form: these options are variadic and would swallow the next argument.
            f"--allowedTools={m['allowed']}", f"--disallowedTools={m['denied']}"]
     if m["mcp"]:
@@ -78,6 +81,18 @@ def run(prompt, mode):
         "wall_s": round(wall, 1),
     }
 
+
+def cli_instructions():
+    """The MCP tool description, rewritten for the shell: same content, same size."""
+    req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
+    out = subprocess.run([BIN, "mcp"], input=req, capture_output=True, text=True).stdout
+    desc = json.loads(out)["result"]["tools"][0]["description"]
+    return (f"Search code with the shell command: {BIN} --compact \"<SQL>\" (run it in the repo root; "
+            f"output = rows with path:line). It is the only search tool available.\n" + desc)
+
+
+MODES["cli"] = {"allowed": f"Bash({BIN}:*)", "denied": DENY_ALWAYS.replace("Bash,", "") + ",Grep,Glob,Read,LS",
+                "mcp": None, "system": cli_instructions()}
 
 results = []
 for tid, prompt, check in TASKS[a.tasks]:

@@ -40,6 +40,20 @@ What this shows:
 - **It loses when the agent double-checks.** On "every call site" the first query was already correct, yet Sonnet re-checked with `LIKE` and a text search, 2–3 extra turns, about +65% cost. grep answers in one call the model trusts.
 - **Fixed during the probe**, measured on the same tasks: MCP tool search added a `ToolSearch` turn to every sqlang run (harness setting, now disabled for the comparison); `FROM` became optional so the first query covers the whole repo instead of `'*.ts'` only; the tool description points to `extra.method` for method calls; result headers say how many files were searched. A preview line of code per row did **not** reduce re-checking and was removed.
 
+### CLI instead of MCP
+
+Same tasks, Claude Code's **default** settings (deferred MCP tool loading on), alternating runs. Mode `cli` = Bash restricted to the `sqlang` binary, with the tool description given as plain instructions (as a CLAUDE.md section would be): no MCP schema, no `ToolSearch` turn.
+
+| Task | grep | sqlang MCP | sqlang CLI |
+|---|---|---|---|
+| Where is `normalizePath` defined | 2 turns / 37k | 3 / 52k | **2 / 36k** |
+| Show the test by name | 2 / 38k | 3 / 52k | 2–3 / 37–55k |
+| Every call site | 2 / 37k | 5 / 90k | 3–4 / 55–75k |
+
+- **CLI removes the MCP overhead:** no `ToolSearch` turn and no schema in the prompt. "Show X" tasks now cost the same as grep.
+- **Re-checking remains** on "every call site": +1–2 turns over grep. The transport was not the cause; trust in an unfamiliar tool is.
+- Recommended setup for Claude Code today: CLI via Bash (`allow: ["Bash(sqlang:*)"]`) plus a short syntax section in CLAUDE.md. Use MCP for clients without a shell.
+
 So the token savings in the sections above are real per answer, but they do not automatically become savings per task. That depends on how many turns the agent needs, and today a grep-trained model trusts grep more.
 
 ```bash
