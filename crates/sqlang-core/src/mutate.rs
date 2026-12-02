@@ -25,6 +25,28 @@ fn user_path(cwd: &Path, file: &str) -> Result<PathBuf, Error> {
     Ok(cwd.join(p))
 }
 
+/// Byte range of an import's alias (`extra.local`) inside the row: the first
+/// whole-word occurrence that does not overlap the imported name. Works for
+/// every backend's syntax (`a as b`, `b "path"`, `B = A.B`) without a span field.
+fn local_span(n: &CodeNode, src: &str) -> Option<(usize, usize)> {
+    let Some(Value::Str(local)) = n.extra.get("local") else { return None };
+    let body = src.get(n.start..n.end)?;
+    let is_word = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    let mut from = 0;
+    while let Some(i) = body[from..].find(local.as_str()) {
+        let (s, e) = (n.start + from + i, n.start + from + i + local.len());
+        let before = src[..s].chars().next_back();
+        let after = src[e..].chars().next();
+        let whole = before.is_none_or(|c| !is_word(c)) && after.is_none_or(|c| !is_word(c));
+        let in_name = n.name_span.is_some_and(|(ns, ne)| s < ne && ns < e);
+        if whole && !in_name {
+            return Some((s, e));
+        }
+        from += i + local.len().max(1);
+    }
+    None
+}
+
 fn read(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|e| Error::Edit(format!("{}: {e}", path.display())))
 }
@@ -97,6 +119,9 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
             let (start, end) = match field.as_str() {
                 "name" => n.name_span.ok_or_else(|| {
                     Error::Edit(format!("{}: {} '{}' has no renameable name", loc(n, opts.cwd), n.kind, n.name))
+                })?,
+                "local" => local_span(n, &src).ok_or_else(|| {
+                    Error::Edit(format!("{}: {} '{}' has no alias (extra.local) to rename", loc(n, opts.cwd), n.kind, n.name))
                 })?,
                 _ => (n.start, n.end),
             };

@@ -207,7 +207,8 @@ pub enum Statement {
 }
 
 /// Fields `UPDATE ... SET` can write.
-pub const SETTABLE: &[&str] = &["name", "text"];
+/// `local`: the alias of an import (`gu` in `import { getUser as gu }`).
+pub const SETTABLE: &[&str] = &["name", "text", "local"];
 
 struct Parser {
     toks: Vec<(Tok, usize)>,

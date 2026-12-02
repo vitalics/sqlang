@@ -39,7 +39,7 @@ fn extracts_definitions_nested_calls_and_imports() {
     assert!(has("call", "fmt.Println"));
     assert!(has("call", "alias.Call"));
     assert!(has("import", "fmt"));
-    assert!(has("import", "alias"));
+    assert!(has("import", "service"));
 }
 
 #[test]
@@ -80,7 +80,7 @@ fn test_file_conventions_and_declared_kinds() {
 }
 
 #[test]
-fn rename_explicit_import_alias_is_a_dry_run_until_applied() {
+fn replace_import_specifier_is_a_dry_run_until_applied() {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "sqlang-go-test-{}-{}",
@@ -93,7 +93,7 @@ fn rename_explicit_import_alias_is_a_dry_run_until_applied() {
         "package demo\nimport alias \"example.org/service\"\nfunc run() { alias.Call() }\n";
     std::fs::write(&file, source).unwrap();
     let statement =
-        parse_statement("UPDATE import AS i FROM '*.go' SET i.name = 'svc' WHERE i.name = 'alias'")
+        parse_statement("UPDATE import AS i FROM '*.go' SET i.text = 'svc \"example.org/service\"' WHERE i.name = 'service'")
             .unwrap();
     let planned = plan(
         &statement,
@@ -136,7 +136,7 @@ fn sql_query_filters_go_imports_by_source_path() {
     assert!(out.warnings.is_empty());
     let rows = out.projected();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get(&Value::from("name")), Value::from("alias"));
+    assert_eq!(rows[0].get(&Value::from("name")), Value::from("service"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

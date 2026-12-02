@@ -322,20 +322,22 @@ impl Out<'_> {
         let Some(path) = n.child_by_field_name("path") else { return };
         let full = unquote(slice(self.src, path));
         let alias = n.child_by_field_name("name");
-        let name = alias.map_or_else(
-            || full.rsplit('/').next().unwrap_or(&full).to_owned(),
-            |a| slice(self.src, a).to_owned(),
-        );
+        // Same shape as other languages: `name` = what is imported (last path
+        // segment), `extra.local` = the alias. The name lives inside the path
+        // string, so it is not renameable through `name`.
+        let name = full.rsplit('/').next().unwrap_or(&full).to_owned();
         let mut r = Row {
             kind: "import",
             start: n.start_byte(),
             end: n.end_byte(),
             name,
-            // Only an explicit alias is renameable; the default name lives in the path string.
-            name_span: alias.filter(|a| a.kind() == "package_identifier").map(span),
+            name_span: None,
             stmt_span: sole_decl(n),
             ..Row::default()
         };
+        if let Some(a) = alias {
+            r.extra.insert("local".into(), Value::Str(slice(self.src, a).to_owned()));
+        }
         r.extra.insert("path".into(), Value::Str(full));
         self.push(r);
     }

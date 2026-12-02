@@ -1,0 +1,302 @@
+//! Cross-language conformance: the same scenario run on every code backend.
+//! A failure here means one language behaves differently from the others for
+//! something an agent relies on (navigation, rename, delete, safety).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use sqlang_core::{CodeNode, Language, Options, Registry, Value, execute, parse_statement, plan};
+
+struct Case {
+    lang: &'static dyn Language,
+    file: &'static str,
+    source: &'static str,
+    /// Name of a function / method to find, and how its deletable statement starts.
+    target: &'static str,
+    target_stmt_prefix: &'static str,
+    /// A definition to DELETE.
+    unused: &'static str,
+    /// Method call `obj.svc.<old>(1)`: renamed with SET name, receiver must stay.
+    old_method: &'static str,
+    renamed_call: &'static str,
+    /// Aliased import: (imported name, local alias).
+    import: (&'static str, &'static str),
+    /// The import line after `SET i.local = 'k'`.
+    realiased: &'static str,
+    /// A function the backend must mark `extra.test`; `None` = language has no such convention.
+    test_fn: Option<&'static str>,
+    /// Replacement text that is not valid code in this language.
+    broken: &'static str,
+}
+
+const CASES: &[Case] = &[
+    Case {
+        lang: &sqlang_lang_js::JavaScript,
+        file: "a.ts",
+        source: "import { helper as h } from './util';\n\nexport function target(a: number) {\n  return a;\n}\n\nfunction unused() {}\n\nobj.svc.oldName(1);\n",
+        target: "target",
+        target_stmt_prefix: "export function target",
+        unused: "unused",
+        old_method: "oldName",
+        renamed_call: "obj.svc.newName(1)",
+        import: ("helper", "h"),
+        realiased: "import { helper as k } from './util';",
+        test_fn: None, // JS tests are calls: test('x', ...)
+        broken: "function (",
+    },
+    Case {
+        lang: &sqlang_lang_py::Python,
+        file: "a.py",
+        source: "from util import helper as h\n\ndef target(a):\n    return a\n\ndef unused():\n    pass\n\ndef test_checks():\n    pass\n\nobj.svc.old_name(1)\n",
+        target: "target",
+        target_stmt_prefix: "def target",
+        unused: "unused",
+        old_method: "old_name",
+        renamed_call: "obj.svc.new_name(1)",
+        import: ("helper", "h"),
+        realiased: "from util import helper as k",
+        test_fn: Some("test_checks"),
+        broken: "def (:",
+    },
+    Case {
+        lang: &sqlang_lang_rust::Rust,
+        file: "a.rs",
+        source: "use crate::util::helper as h;\n\npub fn target(a: i32) -> i32 {\n    a\n}\n\nfn unused() {}\n\n#[test]\nfn checks() {}\n\nfn run() { obj.svc.old_name(1); }\n",
+        target: "target",
+        target_stmt_prefix: "pub fn target",
+        unused: "unused",
+        old_method: "old_name",
+        renamed_call: "obj.svc.new_name(1)",
+        import: ("helper", "h"),
+        realiased: "use crate::util::helper as k;",
+        test_fn: Some("checks"),
+        broken: "fn (",
+    },
+    Case {
+        lang: &sqlang_lang_go::Go,
+        file: "a_test.go",
+        source: "package p\n\nimport h \"example.com/util\"\n\nfunc Target(a int) int {\n\treturn a\n}\n\nfunc Unused() {}\n\nfunc TestChecks(t *testing.T) {}\n\nfunc run() { obj.svc.OldName(1) }\n",
+        target: "Target",
+        target_stmt_prefix: "func Target",
+        unused: "Unused",
+        old_method: "OldName",
+        renamed_call: "obj.svc.NewName(1)",
+        import: ("util", "h"),
+        realiased: "import k \"example.com/util\"",
+        test_fn: Some("TestChecks"),
+        broken: "func (",
+    },
+    Case {
+        lang: &sqlang_lang_csharp::CSharp,
+        file: "A.cs",
+        source: "using H = Example.Util;\n\npublic class C\n{\n    public int Target(int a) { return a; }\n\n    void Unused() {}\n\n    [Fact]\n    public void Checks() {}\n\n    void Run() { obj.svc.OldName(1); }\n}\n",
+        target: "Target",
+        target_stmt_prefix: "public int Target",
+        unused: "Unused",
+        old_method: "OldName",
+        renamed_call: "obj.svc.NewName(1)",
+        import: ("Example.Util", "H"),
+        realiased: "using k = Example.Util;",
+        test_fn: Some("Checks"),
+        broken: "void (",
+    },
+];
+
+fn registry() -> Registry {
+    Registry::new()
+        .register(sqlang_lang_js::JavaScript)
+        .register(sqlang_lang_py::Python)
+        .register(sqlang_lang_rust::Rust)
+        .register(sqlang_lang_go::Go)
+        .register(sqlang_lang_csharp::CSharp)
+}
+
+struct Dir(PathBuf);
+
+impl Dir {
+    fn new(case: &Case) -> Dir {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let p = std::env::temp_dir().join(format!("sqlang-conf-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join(case.file), case.source).unwrap();
+        Dir(p)
+    }
+}
+
+impl Drop for Dir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn rows(case: &Case) -> Vec<CodeNode> {
+    case.lang.extract(Path::new(case.file), case.source).unwrap_or_else(|e| panic!("{}: {e}", case.lang.id()))
+}
+
+fn slice(case: &Case, span: Option<(usize, usize)>) -> Option<&'static str> {
+    span.map(|(s, e)| &case.source[s..e])
+}
+
+/// Run a write statement as a dry run; return the planned new file content.
+fn planned(case: &Case, dir: &Dir, sql: &str) -> Result<String, String> {
+    let st = parse_statement(sql).map_err(|e| e.to_string())?;
+    let p = plan(&st, &registry(), &Options::new(&dir.0)).map_err(|e| e.to_string())?;
+    Ok(p.changes.first().map_or_else(|| case.source.to_owned(), |c| c.after.clone()))
+}
+
+fn each(test: impl Fn(&Case)) {
+    for case in CASES {
+        test(case);
+    }
+}
+
+#[test]
+fn definition_found_with_name_and_statement_spans() {
+    each(|c| {
+        let rows = rows(c);
+        let f = rows
+            .iter()
+            .find(|r| r.category == sqlang_core::Category::Function && r.name == c.target)
+            .unwrap_or_else(|| panic!("{}: no function {}", c.lang.id(), c.target));
+        assert_eq!(slice(c, f.name_span), Some(c.target), "{}: name_span", c.lang.id());
+        let stmt = slice(c, f.stmt_span).unwrap_or_else(|| panic!("{}: no stmt_span", c.lang.id()));
+        assert!(stmt.starts_with(c.target_stmt_prefix), "{}: stmt starts {stmt:?}", c.lang.id());
+        assert_eq!(&c.source[f.start..f.end], f.text, "{}: text == source[start..end]", c.lang.id());
+    });
+}
+
+#[test]
+fn delete_removes_definition_and_file_still_parses() {
+    each(|c| {
+        let d = Dir::new(c);
+        let after = planned(c, &d, &format!("DELETE function AS f FROM '{}' WHERE f.name = '{}'", c.file, c.unused))
+            .unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert!(!after.contains(c.unused), "{}: still there:\n{after}", c.lang.id());
+        c.lang.check(Path::new(c.file), &after).unwrap_or_else(|e| panic!("{}: broken after delete: {e}\n{after}", c.lang.id()));
+    });
+}
+
+#[test]
+fn method_call_rename_keeps_the_receiver() {
+    each(|c| {
+        let d = Dir::new(c);
+        let new = c.renamed_call.trim_start_matches("obj.svc.").trim_end_matches("(1)");
+        let sql = format!("UPDATE call AS x FROM '{}' SET x.name = '{new}' WHERE x.extra.method = '{}'", c.file, c.old_method);
+        let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert!(after.contains(c.renamed_call), "{}: expected {}:\n{after}", c.lang.id(), c.renamed_call);
+    });
+}
+
+#[test]
+fn aliased_import_has_imported_name_and_local_alias() {
+    each(|c| {
+        let rows = rows(c);
+        let imp = rows
+            .iter()
+            .find(|r| r.kind == "import")
+            .unwrap_or_else(|| panic!("{}: no import row", c.lang.id()));
+        assert_eq!(imp.category, sqlang_core::Category::Import, "{}", c.lang.id());
+        assert_eq!((imp.name.as_str(), imp.extra.get("local")), (c.import.0, Some(&Value::from(c.import.1))), "{}", c.lang.id());
+    });
+}
+
+#[test]
+fn test_functions_are_marked() {
+    each(|c| {
+        let rows = rows(c);
+        let marked: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.extra.get("test") == Some(&Value::Bool(true)))
+            .map(|r| r.name.as_str())
+            .collect();
+        match c.test_fn {
+            Some(t) => assert_eq!(marked, [t], "{}", c.lang.id()),
+            None => assert!(marked.is_empty(), "{}: {marked:?}", c.lang.id()),
+        }
+    });
+}
+
+#[test]
+fn edit_that_breaks_syntax_is_refused() {
+    each(|c| {
+        let d = Dir::new(c);
+        let sql = format!("UPDATE function AS f FROM '{}' SET f.text = '{}' WHERE f.name = '{}'", c.file, c.broken, c.target);
+        let err = planned(c, &d, &sql).expect_err(c.lang.id());
+        assert!(err.contains("would break the file"), "{}: {err}", c.lang.id());
+    });
+}
+
+#[test]
+fn every_emitted_kind_is_declared_and_category_matches() {
+    each(|c| {
+        for r in rows(c) {
+            let def = c.lang.kinds().iter().find(|k| k.name == r.kind);
+            let def = def.unwrap_or_else(|| panic!("{}: undeclared kind {}", c.lang.id(), r.kind));
+            assert_eq!(def.category, r.category, "{}: {}", c.lang.id(), r.kind);
+            assert_eq!(r.lang, c.lang.id());
+        }
+    });
+}
+
+#[test]
+fn names_in_source_promise_holds() {
+    // The name prefilter skips files that do not contain the name, so a backend
+    // claiming names_in_source must never invent a name.
+    each(|c| {
+        if !c.lang.names_in_source() {
+            return;
+        }
+        for r in rows(c) {
+            if r.name.starts_with('<') || r.name == "*" {
+                continue;
+            }
+            assert!(c.source.contains(&r.name), "{}: {} name {:?} not in source", c.lang.id(), r.kind, r.name);
+        }
+    });
+}
+
+#[test]
+fn name_query_matches_with_and_without_prefilter() {
+    // Same rows whether or not the prefilter can kick in (IN list with a
+    // literal that is not in the file disables nothing, but must not drop rows).
+    each(|c| {
+        let d = Dir::new(c);
+        let reg = registry();
+        let q1 = format!("SELECT function AS f FROM '{}' WHERE f.name = '{}'", c.file, c.target);
+        let q2 = format!("SELECT function AS f FROM '{}' WHERE f.name IN ('{}', 'zz_absent')", c.file, c.target);
+        let a = execute(&q1, &reg, &d.0).unwrap().rows.len();
+        let b = execute(&q2, &reg, &d.0).unwrap().rows.len();
+        assert_eq!((a, b), (1, 1), "{}", c.lang.id());
+        let none = execute(&format!("SELECT * AS x FROM '{}' WHERE x.name = 'zz_absent'", c.file), &reg, &d.0).unwrap();
+        assert!(none.rows.is_empty(), "{}", c.lang.id());
+    });
+}
+
+#[test]
+fn every_backend_declares_writes_and_version() {
+    each(|c| {
+        assert!(c.lang.supports_writes(), "{}", c.lang.id());
+        assert!(!c.lang.version().is_empty());
+        assert!(c.lang.extensions().iter().any(|e| c.file.ends_with(&format!(".{e}"))), "{}", c.lang.id());
+    });
+}
+
+#[test]
+fn set_local_renames_only_the_import_alias() {
+    each(|c| {
+        let d = Dir::new(c);
+        let sql = format!("UPDATE import AS i FROM '{}' SET i.local = 'k' WHERE i.extra.local = '{}'", c.file, c.import.1);
+        let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert!(after.contains(c.realiased), "{}: expected {:?}:\n{after}", c.lang.id(), c.realiased);
+    });
+}
+
+#[test]
+fn set_local_without_alias_is_an_error() {
+    let case = &CASES[0];
+    let d = Dir(std::env::temp_dir().join(format!("sqlang-conf-noalias-{}", std::process::id())));
+    std::fs::create_dir_all(&d.0).unwrap();
+    std::fs::write(d.0.join("b.ts"), "import { plain } from './x';\n").unwrap();
+    let err = planned(case, &d, "UPDATE import AS i FROM 'b.ts' SET i.local = 'k'").unwrap_err();
+    assert!(err.contains("has no alias"), "{err}");
+}

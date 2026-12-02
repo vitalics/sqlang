@@ -31,7 +31,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 | `type` | Type definitions: class, struct, interface, trait, enum, union, record, type alias |
 | `variable` | Bindings: variables, constants, statics |
 | `module` | Scopes that group code: module, namespace, package, `impl` block |
-| `import` | Links between files: one row per imported binding or export specifier |
+| `import` | Links between files: one row per imported binding or export specifier. In every language `name` is what is imported (`getUser`, `util`, `System.IO`) and `extra.local` is the alias (`gu`, `h`, `IO`) |
 
 ## Kinds by language
 

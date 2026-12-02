@@ -155,3 +155,41 @@ fn attributed_method_delete_span_includes_attributes_and_local_function_is_visib
     row(&rows, "call", "Twice");
     row(&rows, "call", "Consume");
 }
+
+#[test]
+fn remaining_type_kinds_usings_and_literal_arguments() {
+    let source = r#"global using static System.Math;
+namespace Demo {
+    public struct Point { public int X; }
+    public enum State { Ready }
+    public delegate int Transform(int value);
+    public class Runner {
+        public void Run() {
+            var value = 1;
+            Send(true, false, null, 1_000, 1.5, "text");
+        }
+    }
+}"#;
+    CSharp.check(Path::new("Kinds.cs"), source).unwrap();
+    let rows = CSharp.extract(Path::new("Kinds.cs"), source).unwrap();
+    row(&rows, "struct", "Point");
+    row(&rows, "enum", "State");
+    row(&rows, "delegate", "Transform");
+    row(&rows, "field", "X");
+    row(&rows, "variable", "value");
+    let using = row(&rows, "import", "System.Math");
+    assert_eq!(using.extra.get("global"), Some(&Value::Bool(true)));
+    assert_eq!(using.extra.get("static"), Some(&Value::Bool(true)));
+    let call = row(&rows, "call", "Send");
+    assert_eq!(
+        call.args,
+        [
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Null,
+            Value::Num(1000.0),
+            Value::Num(1.5),
+            Value::from("text")
+        ]
+    );
+}

@@ -26,11 +26,12 @@ UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr
 |---|---|---|
 | `name` | The node's name: function / class / method / variable name, or the callee for calls | `SET c.name = 'fetchUser'` |
 | `text` | The whole node | `SET f.text = 'function f() { return 1 }'` |
+| `local` | The alias of an import (`extra.local`) | `SET i.local = 'api'` turns `import { get as g }` into `import { get as api }` |
 
 - Renaming a call replaces only the **last segment** of the callee, so receivers are kept: `this.repo.getUser(1)` becomes `this.repo.fetchUser(1)`. `name` still holds the whole callee (`this.repo.getUser`), and `extra.method` the last segment, so match method calls with `WHERE c.extra.method = 'getUser'`.
 - An arrow function's name is its variable: `UPDATE arrow ... SET f.name = 'double'` renames `const twice = ...`.
 - Anonymous nodes and string-named modules have no name to set. That is an error, not a skip.
-- Import and export specifiers are renameable: `import { getUser as gu }` renames the imported name and keeps the local alias `gu`.
+- Import and export specifiers are renameable: `import { getUser as gu }` renames the imported name and keeps the local alias `gu`. Rename the alias itself with `SET i.local`. An import without an alias is an error for `SET local`.
 
 ### DELETE
 

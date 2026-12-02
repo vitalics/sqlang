@@ -43,6 +43,10 @@ impl Language for Python {
     fn extract(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         collect(path, source, true)
     }
+    /// Names are identifiers / dotted paths sliced from the source.
+    fn names_in_source(&self) -> bool {
+        true
+    }
     fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         collect(path, source, false)
     }
@@ -211,6 +215,19 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
                         .map(|n| slice(source, n).to_owned())
                         .collect()
                 });
+            let method_node = name_node
+                .filter(|n| kind == "call" && n.kind() == "attribute")
+                .and_then(|n| n.child_by_field_name("attribute"));
+            let mut extra = BTreeMap::new();
+            if let Some(m) = method_node {
+                extra.insert("method".to_owned(), Value::from(slice(source, m)));
+            }
+            // pytest / unittest: `def test_x` (also methods of `class TestX`).
+            if matches!(kind, "function" | "method")
+                && name_node.is_some_and(|n| slice(source, n).starts_with("test"))
+            {
+                extra.insert("test".to_owned(), Value::Bool(true));
+            }
             let start = node.start_byte();
             let end = node.end_byte();
             let (line, column) = lines.position(start);
@@ -238,10 +255,16 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
                 file: path.to_path_buf(),
                 start,
                 end,
-                name_span: name_node
-                    .filter(|n| n.kind() == "identifier")
+                // `obj.svc.m(x)`: SET name renames only `m`, never the receiver.
+                name_span: method_node
+                    .or(name_node.filter(|n| n.kind() == "identifier"))
                     .map(|n| (n.start_byte(), n.end_byte())),
-                stmt_span: if matches!(kind, "call" | "lambda")
+                stmt_span: if kind == "call" {
+                    // `foo()` as a statement on its own is deletable.
+                    parent
+                        .filter(|p| p.kind() == "expression_statement" && p.named_child_count() == 1)
+                        .map(|p| (p.start_byte(), p.end_byte()))
+                } else if kind == "lambda"
                     || (kind == "variable"
                         && !parent.is_some_and(|p| p.kind() == "expression_statement"))
                 {
@@ -254,7 +277,7 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
                 end_line,
                 end_column,
                 meta: BTreeMap::new(),
-                extra: BTreeMap::new(),
+                extra,
             });
         }
         let mut next = children(node);

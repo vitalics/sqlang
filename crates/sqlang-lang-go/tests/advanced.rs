@@ -31,7 +31,7 @@ func (b *Box[T]) Get(ctx context.Context) T { return b.Value }
     assert!(row(&rows, "variable", "second").stmt_span.is_none());
     assert!(row(&rows, "constant", "limit").stmt_span.is_some());
     assert_eq!(
-        row(&rows, "import", "log").extra.get("path"),
+        row(&rows, "import", "logging").extra.get("path"),
         Some(&Value::from("example.org/logging"))
     );
 }
@@ -106,10 +106,41 @@ fn grouped_imports_and_blank_import_have_safe_edit_spans() {
     let source = "package demo\nimport (\n \"fmt\"\n _ \"example.org/driver\"\n)\nimport alias \"example.org/service\"\n";
     let rows = Go.extract(Path::new("demo.go"), source).unwrap();
     assert!(row(&rows, "import", "fmt").stmt_span.is_none());
-    assert!(row(&rows, "import", "_").stmt_span.is_none());
-    let aliased = row(&rows, "import", "alias");
+    // Convention shared by all languages: name = what is imported (last path
+    // segment), extra.local = the alias (`_` for a blank import).
+    let blank = row(&rows, "import", "driver");
+    assert!(blank.stmt_span.is_none());
+    assert_eq!(blank.extra.get("local"), Some(&Value::from("_")));
+    let aliased = row(&rows, "import", "service");
     let (start, end) = aliased.stmt_span.unwrap();
     assert_eq!(&source[start..end], "import alias \"example.org/service\"");
-    assert!(aliased.name_span.is_some());
+    assert_eq!(aliased.extra.get("local"), Some(&Value::from("alias")));
+    // The imported name lives in the path string: rename the alias with SET local.
+    assert!(aliased.name_span.is_none());
     assert!(row(&rows, "import", "fmt").name_span.is_none());
+}
+
+#[test]
+fn defined_types_short_bindings_and_literal_arguments() {
+    let source = "package demo\ntype UserID string\nfunc Run() {\n first, second := 1, 2\n sink(true, false, nil, 1_000, 1.5, `raw`)\n _ = first\n _ = second\n}\n";
+    Go.check(Path::new("demo.go"), source).unwrap();
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    assert_eq!(
+        row(&rows, "definedType", "UserID").extra.get("type"),
+        Some(&Value::from("string"))
+    );
+    assert!(row(&rows, "variable", "first").stmt_span.is_none());
+    assert!(row(&rows, "variable", "second").stmt_span.is_none());
+    let call = row(&rows, "call", "sink");
+    assert_eq!(
+        call.args,
+        [
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Null,
+            Value::Num(1000.0),
+            Value::Num(1.5),
+            Value::from("raw")
+        ]
+    );
 }

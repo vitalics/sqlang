@@ -298,12 +298,17 @@ impl Out<'_> {
             kind: "import",
             start: n.start_byte(),
             end: n.end_byte(),
-            name: alias.map_or_else(|| slice(self.src, target).to_owned(), |a| slice(self.src, a).to_owned()),
-            name_span: Some(span(alias.unwrap_or(target))),
+            // Same shape as other languages: `name` = the namespace / type
+            // brought in, `extra.local` = the alias.
+            name: slice(self.src, target).to_owned(),
+            name_span: Some(span(target)),
             stmt_span: Some(span(n)),
             ..Row::default()
         };
         r.extra.insert("path".into(), Value::Str(slice(self.src, target).to_owned()));
+        if let Some(a) = alias {
+            r.extra.insert("local".into(), Value::Str(slice(self.src, a).to_owned()));
+        }
         if text.starts_with("global ") {
             r.extra.insert("global".into(), Value::Bool(true));
         }

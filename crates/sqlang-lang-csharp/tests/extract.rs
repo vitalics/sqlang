@@ -42,7 +42,7 @@ fn extracts_types_members_nested_calls_and_imports() {
     assert!(has("call", "Add"));
     assert!(has("call", "Console.WriteLine"));
     assert!(has("import", "System"));
-    assert!(has("import", "IO"));
+    assert!(has("import", "System.IO"));
 }
 
 #[test]
@@ -84,7 +84,7 @@ fn test_attributes_and_declared_kinds() {
 }
 
 #[test]
-fn rename_using_alias_is_a_dry_run_until_applied() {
+fn rename_using_target_preserves_local_alias() {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let dir = std::env::temp_dir().join(format!(
         "sqlang-csharp-test-{}-{}",
@@ -95,9 +95,10 @@ fn rename_using_alias_is_a_dry_run_until_applied() {
     let file = dir.join("Store.cs");
     let source = "using IO = System.IO;\nclass Store { void Run() {} }\n";
     std::fs::write(&file, source).unwrap();
-    let statement =
-        parse_statement("UPDATE import AS i FROM '*.cs' SET i.name = 'Files' WHERE i.name = 'IO'")
-            .unwrap();
+    let statement = parse_statement(
+        "UPDATE import AS i FROM '*.cs' SET i.name = 'System.Text' WHERE i.name = 'System.IO'",
+    )
+    .unwrap();
     let planned = plan(
         &statement,
         &Registry::new().register(CSharp),
@@ -105,13 +106,13 @@ fn rename_using_alias_is_a_dry_run_until_applied() {
     )
     .unwrap();
     assert_eq!(planned.edits(), 1);
-    assert!(planned.diff().contains("using Files = System.IO;"));
+    assert!(planned.diff().contains("using IO = System.Text;"));
     assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
     planned.apply().unwrap();
     assert!(
         std::fs::read_to_string(&file)
             .unwrap()
-            .contains("using Files = System.IO;")
+            .contains("using IO = System.Text;")
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -135,7 +136,7 @@ fn sql_query_filters_csharp_usings_by_source_path() {
     assert!(out.warnings.is_empty());
     let rows = out.projected();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].get(&Value::from("name")), Value::from("IO"));
+    assert_eq!(rows[0].get(&Value::from("name")), Value::from("System.IO"));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
