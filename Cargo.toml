@@ -11,6 +11,7 @@ license = "MIT"
 sqlang-core = { path = "crates/sqlang-core" }
 sqlang-lang-js = { path = "crates/sqlang-lang-js" }
 sqlang-lang-py = { path = "crates/sqlang-lang-py" }
+sqlang-lang-rust = { path = "crates/sqlang-lang-rust" }
 sqlang-lang-docker = { path = "crates/sqlang-lang-docker" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

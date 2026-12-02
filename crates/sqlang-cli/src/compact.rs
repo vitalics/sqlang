@@ -128,8 +128,17 @@ pub fn render(rows: &[Value], warnings: &[String]) -> String {
     if text_cols.is_empty() {
         // Table. Tabs / newlines inside values are escaped so rows stay one line.
         let grouped = head_cols.first().is_some_and(|k| k == "loc") && flat.iter().all(|r| r.contains_key(PATH));
+        // Name the location column after what it holds: line[:col][-endLine[:endCol]].
+        let first = rows.first().and_then(|r| if let Value::Map(m) = r { Some(m) } else { None });
+        let has = |k: &str| first.is_some_and(|m| m.contains_key(k));
+        let loc_label = format!(
+            "line{}{}{}",
+            if has("column") { ":col" } else { "" },
+            if has("endLine") { "-endLine" } else { "" },
+            if has("endColumn") { ":endCol" } else { "" }
+        );
         let header: Vec<&str> =
-            head_cols.iter().map(|k| if grouped && k == "loc" { "line:col" } else { k.as_str() }).collect();
+            head_cols.iter().map(|k| if grouped && k == "loc" { loc_label.as_str() } else { k.as_str() }).collect();
         out.push_str(&format!("{} rows\n{}", rows.len(), header.join("\t")));
         let mut current: Option<String> = None;
         for r in &flat {
@@ -190,7 +199,7 @@ mod tests {
     #[test]
     fn table_groups_rows_by_file() {
         let r = |p: &str, l: f64| row(&[("path", p.into()), ("line", Value::Num(l))]);
-        assert_eq!(render(&[r("a.ts", 1.0), r("a.ts", 9.0), r("b.ts", 2.0)], &[]), "3 rows\nline:col\na.ts\n  1\n  9\nb.ts\n  2");
+        assert_eq!(render(&[r("a.ts", 1.0), r("a.ts", 9.0), r("b.ts", 2.0)], &[]), "3 rows\nline\na.ts\n  1\n  9\nb.ts\n  2");
     }
 
     #[test]

@@ -40,7 +40,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 same thing everywhere. Dockerfile has `stage` (module), `variable` (ARG/ENV),
 and `instruction` (call) kinds.
 
-| Kind | Category | JS / TS ✅ | Rust | Go | C# | Java | Python |
+| Kind | Category | JS / TS ✅ | Rust ✅ | Go | C# | Java | Python |
 |---|---|---|---|---|---|---|---|
 | `call` | call | `f()` | `f()` | `f()` | `F()` | `f()` | `f()` |
 | `macro` | call | | `m!()` | | | | |
@@ -54,6 +54,7 @@ and `instruction` (call) kinds.
 | `struct` | type | | `struct` | `struct` | `struct` | | |
 | `interface` | type | `interface` | | `interface` | `interface` | `interface` | |
 | `trait` | type | | `trait` | | | | |
+| `closure` (Rust) | function | | `\|x\| ..` | | | | |
 | `enum` | type | `enum` | `enum` | | `enum` | `enum` | |
 | `union` | type | | `union` | | | | |
 | `record` | type | | | | `record` | `record` | |
@@ -92,3 +93,19 @@ SELECT * AS x FROM '*.ts' WHERE x.generics[0] LIKE '% extends %'
 ```
 
 Empty `generics` is omitted from output.
+
+## Rust specifics
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.attributes` | items | `["#[test]", "#[derive(Debug)]"]` |
+| `extra.test` | `function` | Has a test attribute (`#[test]`, `#[tokio::test]`, ...) |
+| `extra.visibility` | items | `pub`, `pub(crate)` |
+| `extra.async` / `unsafe` / `const` / `extern` | `function`, `method` | Function modifiers |
+| `extra.returns` | `function`, `method` | Return type text |
+| `extra.trait` | `impl` | Implemented trait; `name` is the self type |
+| `extra.method` | `call` | Last path / field segment: `get` for `self.cache.get(k)` |
+| `extra.inMacro` | `call` | Recovered from a macro's tokens (`assert_eq!(f(1), 2)`) |
+| `extra.path` / `extra.local` | `import`, `export` | Full `use` path / `as` alias |
+
+`DELETE` on an item removes its attributes too. `use a::{b, c}` gives one row per name; only a single-name `use` is deletable as a whole.

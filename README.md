@@ -65,11 +65,13 @@ UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
 |---|---|---|---|
 | JS / TS | `.js .mjs .cjs .jsx .ts .mts .cts .tsx` | yes | yes |
 | Python | `.py .pyi` | yes | yes |
+| Rust | `.rs` | yes (calls inside macros too, `extra.inMacro`) | yes |
 | Dockerfile | `Dockerfile`, `Containerfile`, variants, `.dockerfile` | `stage`, `variable`, `instruction` | no |
 
 ```bash
 sqlang "SELECT function AS f (path, line, text) FROM '*.py' WHERE f.name = 'main'"
 sqlang "SELECT stage AS s (path, name) FROM 'Dockerfile*'"
+sqlang "SELECT function AS f (path, line, name) FROM 'src/**/*.rs' WHERE f.extra.test"
 ```
 
 ## Documentation
@@ -100,6 +102,7 @@ python3 bench/bench_repo.py <repo> target/release/sqlang  # token benchmark (pip
 | `crates/sqlang-core` | Query engine, JOIN, write planner, `Language` trait. No parser dependency |
 | `crates/sqlang-lang-js` | JS / TS backend ([oxc](https://oxc.rs)) |
 | `crates/sqlang-lang-py` | Python backend (tree-sitter) |
+| `crates/sqlang-lang-rust` | Rust backend (tree-sitter) |
 | `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |
 
