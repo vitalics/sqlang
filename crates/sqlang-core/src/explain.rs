@@ -138,6 +138,14 @@ fn plan(q: &Query, registry: &Registry, opts: &Options) -> Result<String, Error>
     writeln!(w, "SELECT {} AS {}", q.entity, q.alias).ok();
     writeln!(w, "  entity:    {}", entity_line(&q.entity, registry)?).ok();
     writeln!(w, "  from:      {} · .gitignore and hidden files skipped", globs_line(&q.from)).ok();
+    let walk_from = |from: &[String]| {
+        crate::walk::bases(from)
+            .iter()
+            .map(|b| if b.as_os_str().is_empty() { "./ (whole tree)".to_owned() } else { format!("{}/", b.display()) })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    writeln!(w, "  walk:      {} (parallel)", walk_from(&q.from)).ok();
     if q.joins.is_empty() {
         writeln!(w, "  prefilter: {}", prefilter_line(q, registry)).ok();
     }

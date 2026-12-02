@@ -35,7 +35,7 @@ Without `AS`, the alias is the entity name: `SELECT call FROM '*.ts' WHERE call.
 ## FROM: globs
 
 - A pattern **without `/`** matches the file name anywhere under the working directory: `'*.test.ts'`.
-- A pattern **with `/`** matches the path relative to the working directory: `'packages/*/src/**/*.ts'`.
+- A pattern **with `/`** matches the path relative to the working directory: `'packages/*/src/**/*.ts'`. Only its literal prefix (`packages/`) is walked, so a narrow path is much faster than `'*.ts'` on a big repo.
 - Several patterns are OR-ed: `FROM '*.ts', '*.tsx'`.
 - `.gitignore`, `.ignore` and hidden files are skipped.
 - Files whose extension no language backend handles are skipped silently.
@@ -111,6 +111,7 @@ $ sqlang "EXPLAIN ANALYZE SELECT function AS f (path, line) FROM '*.ts' WHERE f.
 SELECT function AS f
   entity:    function → categories [function] in every language
   from:      '*.ts' (file name, any directory) · .gitignore and hidden files skipped
+  walk:      ./ (whole tree) (parallel)
   prefilter: name in ['normalizePath']: files without any of these are not parsed (js, py, rust, go, csharp)
   where:     f.name = 'normalizePath'
   limit:     1; scanning stops once 1 rows are found
@@ -121,13 +122,14 @@ actual:
   files:     2927 walked → 609 matched FROM → 609 with a backend → 452 skipped by prefilter, 60 parsed, 0 from cache, 0 unreadable / unparsable
   rows:      19086 extracted → 2370 match the entity → 1 pass WHERE → 1 returned
   early stop: LIMIT reached before all files were scanned
-  time:      walk 76.2 ms · scan 19.0 ms (parallel) · sort 0.0 ms · total 95.4 ms
+  time:      walk 26.7 ms · scan 20.8 ms (parallel) · sort 0.0 ms · total 47.6 ms
 ```
 
 | Line | Tells you |
 |---|---|
 | `entity` | Categories or the one kind the entity resolved to; for a kind, which languages have it |
 | `from` | How each glob matches (file name anywhere vs path from cwd) |
+| `walk` | Which directories are listed: only the literal prefix of each glob (`src/**/*.ts` → `src/`), so narrow globs are cheap |
 | `prefilter` | Whether files are skipped before parsing, or how to enable it |
 | `where` | The filter as parsed (precedence made explicit); whether it reads `text` |
 | `join` / `pushdown` | Hash join or nested loop, and which WHERE parts run while scanning each side |

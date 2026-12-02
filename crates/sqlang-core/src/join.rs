@@ -198,6 +198,13 @@ fn join_step(
 }
 
 pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    // Every side lists files from the same memo: one walk per base directory.
+    let memo = crate::WalkMemo::default();
+    let mut shared = *opts;
+    if shared.walked.is_none() {
+        shared.walked = Some(&memo);
+    }
+    let opts = &shared;
     let mut aliases = vec![q.alias.clone()];
     aliases.extend(q.joins.iter().map(|j| j.alias.clone()));
     let mut warnings = Vec::new();

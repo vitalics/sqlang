@@ -13,13 +13,13 @@ mod node;
 mod project;
 mod query;
 mod symbols;
+mod walk;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::Path;
 
 use globset::{Glob, GlobSetBuilder};
-use ignore::WalkBuilder;
 use rayon::prelude::*;
 
 pub use cache::{Cache, DEFAULT_LOCATION as DEFAULT_CACHE_LOCATION, Stats as CacheStats, Strategy as CacheStrategy};
@@ -29,6 +29,7 @@ pub use join::Joined;
 pub use project::{FIELDS, FieldPath, project, project_joined};
 pub use edit::{FileChange, Plan, TextEdit};
 pub use explain::{ScanStats, explain};
+pub use walk::WalkMemo;
 pub use symbols::{ByteOccurrence, Document as SymbolDocument, Encoding as SymbolEncoding, Occurrence, SymbolIndex};
 pub use mutate::plan;
 pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
@@ -332,11 +333,13 @@ pub struct Options<'a> {
     pub symbols: Option<&'a SymbolIndex>,
     /// Counters for `EXPLAIN ANALYZE`; `None` costs nothing.
     pub stats: Option<&'a ScanStats>,
+    /// Shared directory listings, so JOIN sides walk the tree once.
+    pub walked: Option<&'a WalkMemo>,
 }
 
 impl<'a> Options<'a> {
     pub fn new(cwd: &'a Path) -> Self {
-        Options { cwd, cache: None, symbols: None, stats: None }
+        Options { cwd, cache: None, symbols: None, stats: None, walked: None }
     }
 
     pub fn symbols(mut self, index: &'a SymbolIndex) -> Self {
@@ -374,13 +377,7 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
     let globs = builder.build().map_err(|e| Error::Glob(q.from.join(", "), e.to_string()))?;
 
     let t_walk = std::time::Instant::now();
-    let walked: Vec<_> = WalkBuilder::new(cwd)
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .map(|e| e.into_path())
-        .collect();
-    let n_walked = walked.len();
+    let (walked, n_walked) = walk::files(cwd, &q.from, opts.walked);
     let mut files: Vec<_> = walked.into_iter().filter(|p| p.strip_prefix(cwd).is_ok_and(|rel| globs.is_match(rel))).collect();
     files.sort();
     if let Some(st) = opts.stats {
