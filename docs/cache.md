@@ -52,6 +52,15 @@ cache (about 110 ms versus 94 ms without it), because those rows must be
 reconstructed and their source text loaded. The cache is most useful for
 selective queries and for backends with expensive parsing.
 
+C# (tree-sitter), 4 448 files, warm file-system cache, median of 5:
+
+| Query | No cache | `--cache`, warm |
+|---|---:|---:|
+| Full scan: `WHERE m.text LIKE '%Account%'` | 1 182 ms | **520 ms** |
+| Name query: `WHERE m.name = 'GetAccount'` (prefilter skips most files) | **235 ms** | 274 ms |
+
+Rule of thumb: use `--cache` with slow-parsing backends (tree-sitter: C#, Go, Python, Rust) for queries that scan everything (`text LIKE`, `extra.*`, no name filter). Skip it for name queries: the prefilter already avoids parsing, and loading the cache (27 MB here) costs more.
+
 The cache also supports backends where extraction is expensive. Exact `name`
 filters already avoid reconstructing unrelated cached rows. A future per-file
 name index could avoid loading the full archive for selective queries.
