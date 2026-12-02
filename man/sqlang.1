@@ -1,0 +1,169 @@
+.TH SQLANG 1 "December 2, 2026" "SQL-lang 0.1.0" "User Commands"
+.SH NAME
+sqlang \- query and refactor source code with SQL-like statements
+.SH SYNOPSIS
+.B sqlang
+.RI [ options ] " statement"
+.br
+.B sqlang index
+.RI [ --index-location " path ]"
+.br
+.B sqlang mcp
+.RI [ options ]
+.SH DESCRIPTION
+.B sqlang
+searches source files under the current working directory. It extracts code
+nodes from supported languages and evaluates a SQL-like statement against
+them. A SELECT prints matching code, locations, or selected fields. Write
+statements print a diff by default and change files only with
+.BR --write .
+.PP
+The current working directory is the search root. Globs without a slash
+match file names at any depth; globs with a slash match paths relative to
+that directory. Hidden files and files ignored by .gitignore or .ignore are
+skipped. A file that cannot be parsed is warned about and skipped for a
+read-only query.
+.SH STATEMENTS
+.TP
+.B SELECT
+Select nodes by entity, optionally with AS, a field list, FROM globs, JOIN,
+WHERE, ORDER BY, and LIMIT. FROM is optional for SELECT and then searches
+all supported source files. Portable entities include call, function, type,
+variable, module, import, and *. Language-specific kinds are also accepted.
+.TP
+.B EXPLAIN [ANALYZE] SELECT
+Show the query plan. ANALYZE also runs the query and reports file and row
+counts and timings. Plain EXPLAIN does not scan files.
+.TP
+.B UPDATE, DELETE, INSERT, UPSERT
+Plan source edits. The default output is a diff and a dry-run notice. Use
+.B --write
+to apply the plan. A write statement must name its target files explicitly.
+.TP
+.B RENAME ... TO
+Rename occurrences of one symbol using a SCIP index supplied with
+.BR --scip .
+Unlike a name-based UPDATE, this follows the symbol references in the index.
+.PP
+WHERE supports =, !=, <, >, <=, >=, LIKE, NOT LIKE, IN, NOT IN,
+IS [NOT] NULL, AND, OR, and NOT. Fields include name, kind, lang, args,
+generics, text, path, line, column, endLine, endColumn, extra.*, and meta.*.
+JOIN supports INNER, LEFT, RIGHT, and FULL variants.
+.SH OPTIONS
+.TP
+.B --json
+Print SELECT rows or write-plan details as JSON. A SELECT field list controls
+the returned fields.
+.TP
+.B --compact
+Print token-lean SELECT output. A field list that selects text produces code
+blocks; other selections produce a compact table. For SELECT, this format
+takes precedence over
+.BR --json .
+.TP
+.B --stats
+With caching enabled, print cache hits, misses, and file count to standard
+error after a SELECT.
+.TP
+.B --write
+Apply UPDATE, DELETE, INSERT, UPSERT, or RENAME after planning. Without it,
+the command only prints the proposed diff.
+.TP
+.BI --scip " index.scip"
+Load a SCIP semantic index for extra.symbol fields and RENAME statements.
+.TP
+.B --index
+Use the name index for eligible name queries. Build the index first with
+.BR "sqlang index" .
+.TP
+.BI --index-location " path"
+Read or write the name index at path instead of .sqlangindex in the current
+working directory. Implies
+.BR --index .
+.TP
+.B --cache
+Reuse extracted rows for unchanged files.
+.TP
+.BI --cache-location " path"
+Use path for the cache instead of .sqlangcache in the current working
+directory. Implies
+.BR --cache .
+.TP
+.BI --cache-strategy " metadata|content"
+Choose how changed files are detected: metadata uses size and modification
+time; content uses a hash. The default is metadata. Implies
+.BR --cache .
+.SH SUBCOMMANDS
+.TP
+.B index
+Build the name index for the current working directory. The optional
+.B --index-location
+sets its output path. The file count and elapsed time are written to
+standard error.
+.TP
+.B mcp
+Serve the query and mutate tools over JSON-RPC on standard input and output.
+Cache, SCIP, and name-index options may be supplied. See the project MCP
+documentation for the tool schemas.
+.SH OUTPUT AND SAFETY
+Ordinary SELECT output shows a path, line and column range, node kind, name,
+and source text. A JOIN prints numbered rows and NULL for an unmatched side.
+JSON and compact formats are selected by their flags. An empty ordinary
+SELECT prints "0 rows" to standard error.
+.PP
+Write plans reject edits outside the current working directory, edits to
+\&.git metadata or unsupported file types, overlapping edits, and changes
+that would break a previously valid source file. Review the dry-run diff
+before using
+.BR --write .
+.SH EXIT STATUS
+.TP
+.B 0
+The command completed. A SELECT with no matching rows still returns 0.
+.TP
+.B 1
+Invalid flags or statement, failed index load or save, query or write-plan
+error, or failed write application.
+.SH FILES
+.TP
+.I .sqlangcache
+Default cache file when caching is enabled.
+.TP
+.I .sqlangindex
+Default name-index file when indexing is enabled.
+.TP
+.I index.scip
+A SCIP index supplied by the user; no default SCIP file is loaded.
+.SH EXAMPLES
+Find a function and print its source:
+.RS
+.nf
+sqlang --compact "SELECT function AS f (path, line, text) FROM '*.ts' WHERE f.name = 'getUser'"
+.fi
+.RE
+.PP
+Inspect a plan and its actual scan counts:
+.RS
+.nf
+sqlang "EXPLAIN ANALYZE SELECT function AS f FROM 'src/**/*.rs' WHERE f.name = 'main' LIMIT 1"
+.fi
+.RE
+.PP
+Preview a rename, then apply it after reviewing the diff:
+.RS
+.nf
+sqlang "UPDATE function AS f FROM 'src/**/*.ts' SET f.name = 'loadUser' WHERE f.name = 'getUser'"
+sqlang --write "UPDATE function AS f FROM 'src/**/*.ts' SET f.name = 'loadUser' WHERE f.name = 'getUser'"
+.fi
+.RE
+.PP
+Build and use a name index:
+.RS
+.nf
+sqlang index
+sqlang --index "SELECT function AS f FROM '*.cs' WHERE f.name = 'Run'"
+.fi
+.RE
+.SH SEE ALSO
+Project documentation: README.md, docs/syntax.md, docs/refactoring.md,
+docs/index.md, and docs/mcp.md.

@@ -40,6 +40,7 @@ Agents today locate code with grep, then read a window around the hit. Measured 
 ```bash
 cargo install --path crates/sqlang-cli
 claude mcp add sqlang -- sqlang mcp     # MCP server: tools `query` (read-only) and `mutate`
+man man/sqlang.1                        # command manual from this checkout
 ```
 
 ## Syntax at a glance
@@ -85,6 +86,7 @@ sqlang "SELECT function AS f (path, line, name) FROM 'src/**/*.rs' WHERE f.extra
 | | |
 |---|---|
 | [Syntax](docs/syntax.md) | Grammar, operators, JOIN, globs, errors |
+| [Man page](man/sqlang.1) | CLI synopsis, flags, exit status, and examples (`man man/sqlang.1`) |
 | [Refactoring](docs/refactoring.md) | UPDATE / DELETE / INSERT / UPSERT, safety checks, recipes |
 | [Kinds](docs/kinds.md) | Categories vs language kinds, cross-language naming, generics |
 | [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
