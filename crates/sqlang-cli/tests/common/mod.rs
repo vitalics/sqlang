@@ -22,5 +22,6 @@ pub fn rows(q: &str) -> Vec<Value> {
 
 #[allow(dead_code)]
 pub fn field(row: &Value, path: &str) -> Value {
-    path.split('.').fold(row.clone(), |v, k| v.get(&Value::from(k)))
+    path.split('.')
+        .fold(row.clone(), |v, k| v.get(&Value::from(k)))
 }
