@@ -7,6 +7,9 @@
 //!    clean file into one with syntax errors fails the whole plan.
 //! 3. Nothing is written until `apply`, and `apply` refuses to overwrite a
 //!    file that changed on disk after the plan was made.
+//! 4. Only source files inside the working directory are writable: no
+//!    absolute paths or `..` escapes (symlinks resolved), nothing under
+//!    `.git/`, and only extensions a language backend owns.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,6 +49,35 @@ pub struct FileChange {
 pub struct Plan {
     pub changes: Vec<FileChange>,
     pub warnings: Vec<String>,
+    /// Canonical working directory every change must stay inside.
+    pub root: PathBuf,
+}
+
+/// Resolve `path` (which may not exist yet) and require it to be inside `root`
+/// (canonical) and outside `.git/`. Existing ancestors are canonicalized, so a
+/// symlink pointing out of the tree is caught too.
+pub(crate) fn confine(root: &Path, path: &Path) -> Result<PathBuf, Error> {
+    let outside = || Error::Edit(format!("{}: outside the working directory; refusing to write", path.display()));
+    let mut existing = path;
+    let mut missing = Vec::new();
+    while !existing.exists() {
+        missing.push(existing.file_name().ok_or_else(outside)?);
+        existing = existing.parent().ok_or_else(outside)?;
+    }
+    let mut real = existing.canonicalize().map_err(|e| Error::Edit(format!("{}: {e}", path.display())))?;
+    for part in missing.into_iter().rev() {
+        if part == ".." || part == "." {
+            return Err(outside());
+        }
+        real.push(part);
+    }
+    if !real.starts_with(root) {
+        return Err(outside());
+    }
+    if real.strip_prefix(root).is_ok_and(|rel| rel.components().any(|c| c.as_os_str() == ".git")) {
+        return Err(Error::Edit(format!("{}: refusing to write inside .git/", path.display())));
+    }
+    Ok(real)
 }
 
 impl Plan {
@@ -73,6 +105,8 @@ impl Plan {
     /// was built from, then replaced atomically (temp file + rename).
     pub fn apply(&self) -> Result<(), Error> {
         for c in &self.changes {
+            // Re-check: a directory could have been swapped for a symlink since planning.
+            confine(&self.root, &c.path)?;
             let now = std::fs::read_to_string(&c.path).ok();
             if now != c.before {
                 return Err(Error::Edit(format!("{} changed on disk since the plan was made; re-run", c.rel)));
@@ -105,9 +139,16 @@ impl Builder {
     }
 
     pub fn build(self, registry: &Registry, cwd: &Path, overlap: Overlap) -> Result<Plan, Error> {
-        let mut plan = Plan::default();
+        let root = cwd.canonicalize().map_err(|e| Error::Edit(format!("{}: {e}", cwd.display())))?;
+        let mut plan = Plan { root: root.clone(), ..Plan::default() };
         for (path, (before, mut edits)) in self.files {
-            let rel = path.strip_prefix(cwd).unwrap_or(&path).to_string_lossy().into_owned();
+            let path = confine(&root, &path)?;
+            let rel = path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().into_owned();
+            if registry.for_path(&path).is_none() {
+                return Err(Error::Edit(format!(
+                    "{rel}: no language backend for this file; write statements only change source files"
+                )));
+            }
             edits.sort_by_key(|e| (e.start, std::cmp::Reverse(e.end)));
             edits.dedup();
             let edits = resolve_overlaps(edits, overlap, &rel)?;
