@@ -43,6 +43,19 @@ SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [O
 - **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `AND` `OR` `NOT`, plus JS forms `===` `&&` `||` `!`
 - **Field list** `(name, path, line)` picks what comes back. The default is everything except `meta`.
 
+## Languages
+
+The default CLI build supports JS/TS, Python (`.py`, `.pyi`), and Dockerfiles
+(`Dockerfile`, `Containerfile`, their named variants, and `.dockerfile`).
+
+```bash
+sqlang "SELECT function AS f (path, line, text) FROM '*.py' WHERE f.name = 'main'"
+sqlang "SELECT stage AS s (path, name) FROM 'Dockerfile*'"
+```
+
+Dockerfile queries return `stage` (FROM), `variable` (ARG/ENV), and
+`instruction` (other directives). Dockerfile write statements are disabled.
+
 ## Documentation
 
 | | |
@@ -61,6 +74,7 @@ SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [O
 ```bash
 cargo test                    # unit + end-to-end + MCP tests
 cargo clippy --all-targets
+cargo bench -p sqlang-lang-js --bench traversal  # runtime scaling
 ./bench/run.sh                # token benchmark (needs: pip install tiktoken)
 ```
 
@@ -68,4 +82,6 @@ cargo clippy --all-targets
 |---|---|
 | `crates/sqlang-core` | Query engine, `Language` trait. No parser dependency |
 | `crates/sqlang-lang-js` | JS / TS backend ([oxc](https://oxc.rs)) |
+| `crates/sqlang-lang-py` | Python backend (tree-sitter) |
+| `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |

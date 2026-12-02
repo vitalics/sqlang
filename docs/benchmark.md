@@ -2,11 +2,75 @@
 
 How many tokens does an agent put into its context to answer typical navigation questions, with and without SQL-lang?
 
+## Summary
+
+Agents today locate code with grep and read only a window around the hit. That is the baseline that matters. Numbers below use the compact MCP format (default).
+
+| Task | vs grep + Read 50-line windows | vs ideal grep + Read of exactly the block | Tool calls |
+|---|---|---|---|
+| Show a test | **2.1–7.2×** fewer tokens | 1.5–5.8× fewer | 1 instead of 2–2.4 |
+| Show a function | **2.8–6.3×** fewer | 2.2–5.0× fewer | 1 instead of 2 |
+| Where is X called | — (grep output is the answer) | 0.65–1.95× (SQL-lang wins on 3 of 4 repos) | 1 vs 1 |
+| List tests in a file | — | 0.71–1.76× (grep wins on 2 of 3 repos) | 1 vs 1 |
+
+**Total, all tasks against the ideal grep agent: 1.4–2.9× fewer tokens. Including the ~530 tokens of tool descriptions paid once per session: 1.2–2.5×.** Measured on 4 repos (19–5 105 JS/TS files) with random targets, see below.
+
+- **SQL-lang saves the most when the answer is a block of code.** A grep agent pays for the grep output, then for one or more guessed windows. `grep -C` is worse still: it prints context around *every* hit of a common name.
+- **For lists of lines it is close to grep.** Use it there for precision (comments, strings and imports are not matched, multi-line calls are found) and for questions grep cannot express (JOIN, refactoring).
+- **Reading whole files** (older agents) costs 9.5–24× more. That is an upper bound, not today's typical case. The often-quoted "~7×" is the hand-picked vite run against that baseline.
+
+What changed the numbers: compact output (tables grouped by file, blocks for code, short skipped-file notes) cut SQL-lang's totals by 18–27% compared with JSON; tool descriptions went from 938 to 529 tokens.
+
+## Random-target benchmark (`bench/bench_repo.py`)
+
+Targets are sampled at random (seed 42, 5 per task) from what SQL-lang itself finds in the repo, and every SQL-lang answer is checked to be non-empty. Baselines use `git grep -n`, which respects `.gitignore` like an agent's grep tool. Tool **input and output** are counted on both sides.
+
+| Repo | JS/TS files | naive / sqlang | best case / sqlang | best case / (sqlang + tool descriptions) | Median query latency |
+|---|---:|---:|---:|---:|---:|
+| small private service | 19 | 11.6× | 1.81× | 1.06× | 2 ms |
+| private e2e test suite | 663 | 23.8× | 1.83× | 1.58× | 52 ms |
+| vite (public) | 1 711 | 12.6× | 1.07× | 0.94× | 62 ms |
+| private monorepo | 5 105 | 9.5× | 2.29× | 1.85× | 163 ms |
+
+Median per-task ratio against the best case (>1 = SQL-lang cheaper):
+
+| Task | small | e2e suite | vite | monorepo |
+|---|---:|---:|---:|---:|
+| 1. Show a test by name | — | 1.36× | 1.20× | 1.80× |
+| 2. Show a function definition | 2.13× | 2.72× | 1.30× | 2.77× |
+| 3. Find all call sites | 0.89× | 0.72× | 0.49× | 1.37× |
+| 4. List tests in a file | — | 1.61× | 0.57× | 0.53× |
+
+"Best case" is an oracle: it reads exactly the block ±5 lines, which a real agent has to guess. Real agents land somewhere between the two baselines.
+
+Absolute token counts on Vite (mean per task, five samples each; totals sum all
+20 tasks):
+
+| Task | grep + whole file | grep + exact window | SQL-lang MCP |
+|---|---:|---:|---:|
+| Show a test by name | 6 293 | 648 | 522 |
+| Show a function definition | 9 502 | 499 | 296 |
+| Find all call sites | 83 | 83 | 180 |
+| List tests in a file | 2 315 | 312 | 449 |
+| **Total** | **90 965** | **7 708** | **7 237** |
+
+The MCP tool descriptions add 938 tokens once per session, making the Vite
+total 8 175 tokens. The best-case window baseline is then slightly cheaper
+on this sample (7 708 tokens).
+
+```bash
+python3 bench/bench_repo.py <repo> target/release/sqlang [--samples 5] [--seed 42] [--json out.json]
+```
+
+## Hand-picked vite benchmark (`bench/bench.py`)
+
+The first, smaller benchmark. Kept for history. Its targets were chosen by hand, including a 2000-line file that favors SQL-lang.
+
 ## Setup
 
 - **Codebase:** [vitejs/vite](https://github.com/vitejs/vite) at `14c7399`, 615 `.ts` files.
 - **Tokenizer:** `tiktoken` `cl100k_base`. This is not Claude's tokenizer, so absolute counts differ slightly; the ratios are what matter.
-- **Counted:** tool input + tool output for every call the task needs.
+- **Counted:** tool output for the baselines, and tool input + output for SQL-lang. This slightly favors the baselines. `bench_repo.py` counts input on both sides.
 
 Three strategies per task:
 
@@ -55,3 +119,25 @@ One-time cost: the MCP tool description is ~410 tokens per session.
 pip install tiktoken
 ./bench/run.sh   # clones vite into target/bench/vite at the pinned commit, builds, measures
 ```
+
+## Traversal scaling
+
+The token benchmark above measures output size. A separate local benchmark
+measures runtime as generated JS/TS input grows:
+
+```bash
+cargo bench -p sqlang-lang-js --bench traversal --offline
+```
+
+It covers a one-line chain of 32–256 nested closures and 500–4000 sibling
+calls. For each size it times `extract_spans` (parser plus AST walk) and a
+selective, uncached SQL-lang query. Five warmed samples are taken in release
+mode; the median is reported in microseconds per run and nanoseconds per input
+byte. The benchmark fails if the largest case grows more than 3× faster than
+the input byte count. This is a broad regression guard, not a proof of linear
+complexity or a stable cross-machine timing target.
+
+For filters on fields such as `name`, the selective query materializes source
+text only for matching rows. Filters that inspect `text` need the text before
+matching. A query returning every block in a deeply nested file can still
+produce quadratic output: each outer block contains the inner blocks' text.

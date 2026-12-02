@@ -123,6 +123,9 @@ impl Builder {
                 continue;
             }
             if let Some(lang) = registry.for_path(&path) {
+                if !lang.supports_writes() {
+                    return Err(Error::Edit(format!("{rel}: write statements are not supported for {}", lang.id())));
+                }
                 let was_clean = before.as_deref().is_none_or(|b| lang.check(&path, b).is_ok());
                 match lang.check(&path, &after) {
                     Ok(()) => {}

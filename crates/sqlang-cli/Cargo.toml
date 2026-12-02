@@ -9,10 +9,14 @@ name = "sqlang"
 path = "src/main.rs"
 
 [features]
-default = ["lang-js"]
+default = ["lang-js", "lang-py", "lang-docker"]
 lang-js = ["dep:sqlang-lang-js"]
+lang-py = ["dep:sqlang-lang-py"]
+lang-docker = ["dep:sqlang-lang-docker"]
 
 [dependencies]
 sqlang-core.workspace = true
 sqlang-lang-js = { workspace = true, optional = true }
+sqlang-lang-py = { workspace = true, optional = true }
+sqlang-lang-docker = { workspace = true, optional = true }
 serde_json.workspace = true

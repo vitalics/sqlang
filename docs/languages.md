@@ -4,6 +4,8 @@
 
 ```
 sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
+     │                     ◄── sqlang-lang-py (tree-sitter)
+     │                     ◄── sqlang-lang-docker (logical instructions)
      │                     ◄── sqlang-lang-<id> (your parser)
      └── registers backends behind cargo features
 ```
@@ -12,6 +14,8 @@ sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
 |---|---|---|
 | `sqlang-core` | `Category`, `KindDef`, query lexer / parser, evaluator, field selection, file walk (`ignore` + `globset`), parallel scan (`rayon`), file metadata, `Language` trait, `Registry` | No |
 | `sqlang-lang-js` | JS / TS / JSX / TSX → rows, via [oxc](https://oxc.rs) | oxc |
+| `sqlang-lang-py` | `.py` / `.pyi` → functions, methods, classes, lambdas, calls, assignments | tree-sitter-python |
+| `sqlang-lang-docker` | Dockerfile / Containerfile → stages, variables, instructions | No |
 | `sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` | No |
 
 ## Query pipeline
@@ -25,9 +29,14 @@ sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
 
 Backends only map their AST to `CodeNode`. Filtering, metadata, ordering and output are shared.
 
+Dockerfile parsing covers ordinary instructions and `\\` continuations. It
+does not interpret shell code or Dockerfile heredocs. Dockerfile writes are
+disabled; Python uses tree-sitter syntax errors to reject invalid writes.
+
 ## Adding a language
 
-Example: Python with a hypothetical `my_python_parser` crate.
+Example sketch with a hypothetical parser. The implemented Python backend is
+in [`crates/sqlang-lang-py`](../crates/sqlang-lang-py).
 
 ### 1. Create the crate
 
@@ -141,7 +150,7 @@ let registry = registry.register(sqlang_lang_py::Python);
 
 | Language | Crate |
 |---|---|
-| Python | `ruff_python_parser` |
+| Python | implemented with `tree-sitter-python` |
 | Rust | `syn` (full) or `ra_ap_syntax` |
 | Go, Java, C#, others | `tree-sitter` + grammar crate |
 | CSS | `lightningcss` |

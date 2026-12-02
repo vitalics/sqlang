@@ -7,7 +7,7 @@ fn workdir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("sqlang-cli-cache-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("a.test.ts"), "test('one', () => {});\ntest('two', () => {});\n").unwrap();
+    std::fs::write(dir.join("a.test.ts"), "test('one', 42, true, null, () => {});\ntest('two', () => {});\n").unwrap();
     dir
 }
 
@@ -36,10 +36,10 @@ fn cache_flag_writes_file_and_warm_run_hits() {
 #[test]
 fn custom_location_and_content_strategy() {
     let dir = workdir("loc");
-    let (_, err) = sqlang(&dir, &["--cache-location", "c/x.json", "--cache-strategy", "content", "--stats", Q]);
+    let (_, err) = sqlang(&dir, &["--cache-location", "c/x.bin", "--cache-strategy", "content", "--stats", Q]);
     assert!(err.contains("1 misses"), "{err}");
     assert!(!err.contains("not saved"), "{err}");
-    assert!(dir.join("c/x.json").exists(), "missing parent dir is created");
+    assert!(dir.join("c/x.bin").exists(), "missing parent dir is created");
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -11,6 +11,10 @@ fn registry() -> Registry {
     let registry = Registry::new();
     #[cfg(feature = "lang-js")]
     let registry = registry.register(sqlang_lang_js::JavaScript);
+    #[cfg(feature = "lang-py")]
+    let registry = registry.register(sqlang_lang_py::Python);
+    #[cfg(feature = "lang-docker")]
+    let registry = registry.register(sqlang_lang_docker::Docker);
     registry
 }
 

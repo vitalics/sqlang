@@ -61,6 +61,9 @@ JS / TS backend:
 
 Empty `extra` is omitted from output.
 
+Python rows use the shared fields. Dockerfile rows add `extra.directive`
+(`FROM`, `RUN`, `ARG`, and so on). Their `args[0]` is the instruction payload.
+
 ## Field selection
 
 Pick which fields come back with a list after the alias:

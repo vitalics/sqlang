@@ -1,6 +1,6 @@
 //! Persistent extraction cache, modeled on `eslint --cache`.
 //!
-//! One JSON file (default `.sqlangcache`) maps each scanned file to the rows
+//! One binary file (default `.sqlangcache`) maps each scanned file to the rows
 //! its backend produced. On the next run a file whose fingerprint is
 //! unchanged skips parsing: rows come from the cache and `text` is sliced
 //! from the current source by byte offsets (text itself is not stored, so
@@ -19,7 +19,7 @@ use crate::language::Language;
 use crate::node::{CodeNode, Value};
 
 /// Bump when the cache layout or `CodeNode` semantics change.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 pub const DEFAULT_LOCATION: &str = ".sqlangcache";
 
@@ -50,7 +50,6 @@ struct Fingerprint {
     size: u64,
     mtime_ns: u128,
     /// Only for `Strategy::Content`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     hash: Option<u64>,
 }
 
@@ -60,21 +59,54 @@ struct Fingerprint {
 struct CachedNode {
     kind: String,
     name: String,
-    args: Vec<Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    args: Vec<CachedValue>,
     generics: Vec<String>,
     start: usize,
     end: usize,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     name_span: Option<(usize, usize)>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     stmt_span: Option<(usize, usize)>,
     line: usize,
     column: usize,
     end_line: usize,
     end_column: usize,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    extra: BTreeMap<String, Value>,
+    extra: BTreeMap<String, CachedValue>,
+}
+
+/// A tagged representation because postcard cannot decode untagged `Value`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+enum CachedValue {
+    Null,
+    Bool(bool),
+    Num(f64),
+    Str(String),
+    List(Vec<CachedValue>),
+    Map(BTreeMap<String, CachedValue>),
+}
+
+impl From<&Value> for CachedValue {
+    fn from(v: &Value) -> Self {
+        match v {
+            Value::Null => Self::Null,
+            Value::Bool(v) => Self::Bool(*v),
+            Value::Num(v) => Self::Num(*v),
+            Value::Str(v) => Self::Str(v.clone()),
+            Value::List(v) => Self::List(v.iter().map(Self::from).collect()),
+            Value::Map(v) => Self::Map(v.iter().map(|(k, v)| (k.clone(), Self::from(v))).collect()),
+        }
+    }
+}
+
+impl From<&CachedValue> for Value {
+    fn from(v: &CachedValue) -> Self {
+        match v {
+            CachedValue::Null => Self::Null,
+            CachedValue::Bool(v) => Self::Bool(*v),
+            CachedValue::Num(v) => Self::Num(*v),
+            CachedValue::Str(v) => Self::Str(v.clone()),
+            CachedValue::List(v) => Self::List(v.iter().map(Self::from).collect()),
+            CachedValue::Map(v) => Self::Map(v.iter().map(|(k, v)| (k.clone(), Self::from(v))).collect()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,13 +143,35 @@ pub struct Stats {
 }
 
 impl Cache {
+    /// Restore metadata-cache rows before opening the source file.
+    pub(crate) fn lookup_metadata(
+        &self,
+        lang: &dyn Language,
+        file: &Path,
+        md: &std::fs::Metadata,
+        name_eq: Option<&str>,
+    ) -> Option<Vec<CodeNode>> {
+        if self.strategy != Strategy::Metadata { return None; }
+        let fp = self.fingerprint(md, None);
+        let backend = format!("{}@{}", lang.id(), lang.version());
+        let files = self.files.read().unwrap();
+        let entry = files.get(file)?;
+        if entry.fingerprint != fp || entry.backend != backend { return None; }
+        let selected: Vec<_> = entry.nodes.iter()
+            .filter(|n| name_eq.is_none_or(|name| n.name == name))
+            .cloned()
+            .collect();
+        let nodes = restore(lang, file, None, md.len(), &selected)?;
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        Some(nodes)
+    }
     /// Load `location` if it exists and matches format and strategy;
     /// otherwise start empty. A corrupt file is ignored, never an error.
     pub fn load(location: impl Into<PathBuf>, strategy: Strategy) -> Cache {
         let location = location.into();
         let files = std::fs::read(&location)
             .ok()
-            .and_then(|b| serde_json::from_slice::<CacheFile>(&b).ok())
+            .and_then(|b| postcard::from_bytes::<CacheFile>(&b).ok())
             .filter(|c| c.format == FORMAT && c.strategy == strategy)
             .map(|c| c.files)
             .unwrap_or_default();
@@ -156,13 +210,13 @@ impl Cache {
         let mut files = self.files.write().unwrap();
         files.retain(|p, _| p.exists());
         let file = CacheFile { format: FORMAT, strategy: self.strategy, files: std::mem::take(&mut files) };
-        let json = serde_json::to_vec(&file).map_err(std::io::Error::other);
+        let bytes = postcard::to_allocvec(&file).map_err(std::io::Error::other);
         *files = file.files;
         if let Some(dir) = self.location.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = self.location.with_extension("tmp");
-        std::fs::write(&tmp, json?)?;
+        std::fs::write(&tmp, bytes?)?;
         std::fs::rename(&tmp, &self.location)
     }
 
@@ -203,7 +257,7 @@ impl Cache {
         if let Some(entry) = self.files.read().unwrap().get(file)
             && entry.fingerprint == fp
             && entry.backend == backend
-            && let Some(nodes) = restore(lang, file, source, &entry.nodes)
+            && let Some(nodes) = restore(lang, file, Some(source), md.len(), &entry.nodes)
         {
             self.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(nodes);
@@ -222,7 +276,7 @@ fn to_cached(n: &CodeNode) -> CachedNode {
     CachedNode {
         kind: n.kind.to_owned(),
         name: n.name.clone(),
-        args: n.args.clone(),
+        args: n.args.iter().map(CachedValue::from).collect(),
         generics: n.generics.clone(),
         start: n.start,
         end: n.end,
@@ -232,24 +286,25 @@ fn to_cached(n: &CodeNode) -> CachedNode {
         column: n.column,
         end_line: n.end_line,
         end_column: n.end_column,
-        extra: n.extra.clone(),
+        extra: n.extra.iter().map(|(k, v)| (k.clone(), CachedValue::from(v))).collect(),
     }
 }
 
 /// `None` if anything does not fit (unknown kind, offsets out of range):
 /// the caller then re-parses instead of returning wrong data.
-fn restore(lang: &dyn Language, file: &Path, source: &str, nodes: &[CachedNode]) -> Option<Vec<CodeNode>> {
+fn restore(lang: &dyn Language, file: &Path, source: Option<&str>, size: u64, nodes: &[CachedNode]) -> Option<Vec<CodeNode>> {
     nodes
         .iter()
         .map(|c| {
             let def = lang.kinds().iter().find(|k| k.name == c.kind)?;
-            source.get(c.start..c.end)?;
+            if c.start > c.end || c.end as u64 > size { return None; }
+            if let Some(source) = source { source.get(c.start..c.end)?; }
             Some(CodeNode {
                 kind: def.name,
                 category: def.category,
                 lang: lang.id(),
                 name: c.name.clone(),
-                args: c.args.clone(),
+                args: c.args.iter().map(Value::from).collect(),
                 generics: c.generics.clone(),
                 text: String::new(),
                 file: file.to_path_buf(),
@@ -262,7 +317,7 @@ fn restore(lang: &dyn Language, file: &Path, source: &str, nodes: &[CachedNode])
                 end_line: c.end_line,
                 end_column: c.end_column,
                 meta: BTreeMap::new(),
-                extra: c.extra.clone(),
+                extra: c.extra.iter().map(|(k, v)| (k.clone(), Value::from(v))).collect(),
             })
         })
         .collect()

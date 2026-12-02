@@ -1,6 +1,10 @@
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use sqlang_core::{Category, CodeNode, Language, Value};
+use sqlang_core::{
+    Cache, CacheStrategy, Category, CodeNode, Language, Options, Registry, Value, execute,
+    execute_with,
+};
 use sqlang_lang_js::{CLASS_PLACEHOLDER, FN_PLACEHOLDER, JavaScript};
 
 fn extract(path: &str, source: &str) -> Vec<CodeNode> {
@@ -142,11 +146,16 @@ fn nested_closures_preserve_names_spans_and_source_order() {
         assert_eq!(node.text, source[node.start..node.end]);
     }
 
-    let spans = JavaScript.extract_spans(Path::new("nested.ts"), &source).unwrap();
+    let spans = JavaScript
+        .extract_spans(Path::new("nested.ts"), &source)
+        .unwrap();
     assert_eq!(spans.len(), rows.len());
     assert!(spans.iter().all(|node| node.text.is_empty()));
     assert!(spans.iter().zip(&rows).all(|(span, full)| {
-        span.kind == full.kind && span.name == full.name && span.start == full.start && span.end == full.end
+        span.kind == full.kind
+            && span.name == full.name
+            && span.start == full.start
+            && span.end == full.end
     }));
 }
 
@@ -154,10 +163,69 @@ fn nested_closures_preserve_names_spans_and_source_order() {
 fn closure_capture_and_nested_call_remain_queryable() {
     let source = "function outer(seed: number) {\n  const middle = (delta: number) => {\n    const inner = () => send(seed + delta);\n    return inner();\n  };\n  return middle(3);\n}";
     let rows = extract("closure.ts", source);
-    assert_eq!(row(&rows, "function", "outer").args, [Value::from("seed: number")]);
-    assert_eq!(row(&rows, "arrow", "middle").args, [Value::from("delta: number")]);
-    assert_eq!(row(&rows, "arrow", "inner").text, "() => send(seed + delta)");
-    assert_eq!(row(&rows, "call", "send").args, [Value::from("seed + delta")]);
+    assert_eq!(
+        row(&rows, "function", "outer").args,
+        [Value::from("seed: number")]
+    );
+    assert_eq!(
+        row(&rows, "arrow", "middle").args,
+        [Value::from("delta: number")]
+    );
+    assert_eq!(
+        row(&rows, "arrow", "inner").text,
+        "() => send(seed + delta)"
+    );
+    assert_eq!(
+        row(&rows, "call", "send").args,
+        [Value::from("seed + delta")]
+    );
     assert_eq!(row(&rows, "call", "inner").line, 4);
     assert_eq!(row(&rows, "call", "middle").line, 6);
+}
+
+#[test]
+fn query_materializes_nested_text_after_filter_with_and_without_cache() {
+    let dir = std::env::temp_dir().join(format!(
+        "sqlang-nested-query-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let source = nested_closures(32);
+    std::fs::write(dir.join("nested.ts"), &source).unwrap();
+    let registry = Registry::new().register(JavaScript);
+
+    let by_name = "SELECT call AS c FROM '*.ts' WHERE c.name = 'sink' LIMIT 1";
+    let out = execute(by_name, &registry, &dir).unwrap();
+    assert!(out.warnings.is_empty());
+    assert_eq!(out.rows.len(), 1);
+    assert_eq!(out.rows[0].text, "sink('leaf')");
+
+    let by_text = "SELECT call AS c FROM '*.ts' WHERE c.text LIKE 'sink%' LIMIT 1";
+    let out = execute(by_text, &registry, &dir).unwrap();
+    assert_eq!(out.rows.len(), 1);
+    assert_eq!(out.rows[0].name, "sink");
+    let bracket_text = "SELECT call AS c FROM '*.ts' WHERE c['text'] LIKE 'sink%' LIMIT 1";
+    assert_eq!(
+        execute(bracket_text, &registry, &dir).unwrap().rows[0].name,
+        "sink"
+    );
+    let ordered = execute(
+        "SELECT call AS c FROM '*.ts' WHERE c.name LIKE 'level%' ORDER BY c.text DESC LIMIT 1",
+        &registry,
+        &dir,
+    )
+    .unwrap();
+    assert!(ordered.rows[0].text.starts_with("level"));
+
+    let cache = Cache::load(dir.join(".sqlangcache"), CacheStrategy::Metadata);
+    let opts = Options::new(&dir).cache(&cache);
+    let cold = execute_with(by_name, &registry, &opts).unwrap();
+    let warm = execute_with(by_text, &registry, &opts).unwrap();
+    assert_eq!(cold.rows[0].text, warm.rows[0].text);
+    assert_eq!(cache.stats().hits, 1);
+    std::fs::remove_dir_all(dir).unwrap();
 }

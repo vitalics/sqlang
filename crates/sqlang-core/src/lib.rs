@@ -77,6 +77,7 @@ impl Entity {
             Entity::Kind(k) => node.kind == k,
         }
     }
+
 }
 
 /// Result of a run: matched rows plus non-fatal per-file parse errors.
@@ -167,6 +168,22 @@ fn fill_text_from_file(node: &mut CodeNode, source: &mut Option<String>, file: &
     Ok(())
 }
 
+/// A whole WHERE clause of `alias.name = 'literal'` can be checked against
+/// cached names before reconstructing rows. Other expressions keep full evaluation.
+fn name_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
+    let Expr::Binary(BinOp::Eq, left, right) = expr else { return None };
+    let is_name = |e: &Expr| matches!(e,
+        Expr::Member(obj, key)
+            if matches!(obj.as_ref(), Expr::Ident(id) if id == alias)
+            && matches!(key.as_ref(), Expr::Literal(Value::Str(k)) if k == "name")
+    );
+    match (left.as_ref(), right.as_ref()) {
+        (a, Expr::Literal(Value::Str(value))) if is_name(a) => Some(value),
+        (Expr::Literal(Value::Str(value)), a) if is_name(a) => Some(value),
+        _ => None,
+    }
+}
+
 /// Paths in warnings are relative to the working directory: absolute paths
 /// cost agent context on every response.
 fn rel(file: &Path, cwd: &Path) -> String {
@@ -179,7 +196,8 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
         Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
     let file_meta = meta::file_meta(file, opts.cwd, &md);
-    let cached = opts.cache.and_then(|cache| cache.lookup_metadata(lang, file, &md));
+    let name_eq = q.filter.as_ref().and_then(|expr| name_eq_hint(expr, &q.alias));
+    let cached = opts.cache.and_then(|cache| cache.lookup_metadata(lang, file, &md, name_eq));
     let mut source = None;
     let extracted = if let Some(nodes) = cached {
         Ok(nodes)

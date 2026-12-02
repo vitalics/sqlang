@@ -13,6 +13,11 @@ pub trait Language: Send + Sync {
     /// File extensions handled by this backend, without the dot.
     fn extensions(&self) -> &'static [&'static str];
 
+    /// Path matching for extensionless files such as `Dockerfile`.
+    fn matches_path(&self, path: &Path) -> bool {
+        path.extension().and_then(|e| e.to_str()).is_some_and(|e| self.extensions().contains(&e))
+    }
+
     /// Extraction version. Part of the cache key: change it whenever the rows
     /// produced for the same source change, so stale cache entries are dropped.
     fn version(&self) -> &'static str;
@@ -37,6 +42,9 @@ pub trait Language: Send + Sync {
     fn check(&self, path: &Path, source: &str) -> Result<(), String> {
         self.extract_spans(path, source).map(|_| ())
     }
+
+    /// Backends with incomplete syntax validation can disable write statements.
+    fn supports_writes(&self) -> bool { true }
 }
 
 /// A language-specific node kind, e.g. `struct` in category `type`.
@@ -70,10 +78,9 @@ impl Registry {
     }
 
     pub fn for_path(&self, path: &Path) -> Option<&dyn Language> {
-        let ext = path.extension()?.to_str()?;
         self.langs
             .iter()
-            .find(|l| l.extensions().contains(&ext))
+            .find(|l| l.matches_path(path))
             .map(|l| l.as_ref())
     }
 

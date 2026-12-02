@@ -18,7 +18,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 ```
 
 - An entity is resolved as a **category first**, then as a kind. `function` is the category, so it also matches `method` and `arrow`.
-- A kind no registered language declares is an error that lists the known kinds. \*So with only the JS / TS backend, `SELECT struct` is an error until a Rust / Go / C# backend is added.
+- A kind no registered language declares is an error that lists the known kinds. \*`SELECT struct` is an error until a Rust / Go / C# backend is added.
 - A kind that only some languages have matches nothing in the others. That is not an error.
 - `functionDefinition` = `call` + `function` categories. `*` = all categories.
 
@@ -34,7 +34,10 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 
 ## Kinds by language
 
-✅ = implemented. The other rows are the **naming convention** for future backends, so that `SELECT struct` means the same thing everywhere.
+✅ = implemented. JS/TS and Python are implemented; the other rows are the
+**naming convention** for future backends, so that `SELECT struct` means the
+same thing everywhere. Dockerfile has `stage` (module), `variable` (ARG/ENV),
+and `instruction` (call) kinds.
 
 | Kind | Category | JS / TS ✅ | Rust | Go | C# | Java | Python |
 |---|---|---|---|---|---|---|---|

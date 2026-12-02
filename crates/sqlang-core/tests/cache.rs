@@ -254,7 +254,27 @@ fn cache_file_has_no_source_text() {
     let cache = Cache::load(e.cache_path(), CacheStrategy::Metadata);
     e.run(&cache);
     cache.save().unwrap();
-    let raw = std::fs::read_to_string(e.cache_path()).unwrap();
+    let raw = std::fs::read(e.cache_path()).unwrap();
     // `name` is stored (it is a field), but `text` is not duplicated.
-    assert_eq!(raw.matches("SECRET_SOURCE_TEXT_123").count(), 1, "{raw}");
+    assert_eq!(raw.windows(b"SECRET_SOURCE_TEXT_123".len()).filter(|w| *w == b"SECRET_SOURCE_TEXT_123").count(), 1);
+}
+
+#[test]
+fn cached_exact_name_filter_restores_only_matching_rows() {
+    let e = Env::new();
+    e.write("a.cnt", "alpha\nbeta");
+    let cache = Cache::load(e.cache_path(), CacheStrategy::Metadata);
+    e.run(&cache);
+    let registry = e.registry("1");
+    let opts = Options::new(&e.dir).cache(&cache);
+    for sql in [
+        "SELECT call AS c FROM '*.cnt' WHERE c.name = 'beta'",
+        "SELECT call AS c FROM '*.cnt' WHERE 'beta' = c.name",
+    ] {
+        let out = execute_with(sql, &registry, &opts).unwrap();
+        assert_eq!(out.rows.len(), 1);
+        assert_eq!(out.rows[0].name, "beta");
+        assert_eq!(out.rows[0].text, "beta");
+    }
+    assert_eq!(cache.stats().hits, 2);
 }
