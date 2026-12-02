@@ -18,7 +18,8 @@ export function getUser(id: string) {
 ```bash
 # rename a function, its calls, imports and re-exports: dry run first, then --write
 sqlang "UPDATE * AS x FROM 'src/**/*.ts' SET x.name = 'fetchUser'
-        WHERE x.name = 'getUser' AND x.kind IN ('function', 'call', 'import', 'export')"
+        WHERE (x.name = 'getUser' OR x.extra.method = 'getUser')
+          AND x.kind IN ('function', 'method', 'call', 'import', 'export')"
 ```
 
 ## Why: context tokens per task
@@ -66,6 +67,8 @@ UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
 | JS / TS | `.js .mjs .cjs .jsx .ts .mts .cts .tsx` | yes | yes |
 | Python | `.py .pyi` | yes | yes |
 | Rust | `.rs` | yes (calls inside macros too, `extra.inMacro`) | yes |
+| Go | `.go` | yes (`TestX` in `_test.go` → `extra.test`) | yes |
+| C# | `.cs .csx` | yes (`[Fact]`, `[Test]`, ... → `extra.test`) | yes |
 | Dockerfile | `Dockerfile`, `Containerfile`, variants, `.dockerfile` | `stage`, `variable`, `instruction` | no |
 
 ```bash
@@ -103,6 +106,8 @@ python3 bench/bench_repo.py <repo> target/release/sqlang  # token benchmark (pip
 | `crates/sqlang-lang-js` | JS / TS backend ([oxc](https://oxc.rs)) |
 | `crates/sqlang-lang-py` | Python backend (tree-sitter) |
 | `crates/sqlang-lang-rust` | Rust backend (tree-sitter) |
+| `crates/sqlang-lang-go` | Go backend (tree-sitter) |
+| `crates/sqlang-lang-csharp` | C# backend (tree-sitter) |
 | `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |
 

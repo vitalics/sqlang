@@ -15,6 +15,10 @@ fn registry() -> Registry {
     let registry = registry.register(sqlang_lang_py::Python);
     #[cfg(feature = "lang-rust")]
     let registry = registry.register(sqlang_lang_rust::Rust);
+    #[cfg(feature = "lang-go")]
+    let registry = registry.register(sqlang_lang_go::Go);
+    #[cfg(feature = "lang-csharp")]
+    let registry = registry.register(sqlang_lang_csharp::CSharp);
     #[cfg(feature = "lang-docker")]
     let registry = registry.register(sqlang_lang_docker::Docker);
     registry

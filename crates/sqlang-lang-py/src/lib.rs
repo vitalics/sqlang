@@ -23,6 +23,7 @@ const KINDS: &[KindDef] = &[
     KindDef::new("lambda", Category::Function, "Python lambda"),
     KindDef::new("class", Category::Type, "Python class"),
     KindDef::new("variable", Category::Variable, "Python assignment"),
+    KindDef::new("import", Category::Import, "one imported name: import a.b as c, from m import x as y"),
 ];
 
 impl Language for Python {
@@ -98,6 +99,57 @@ fn value(source: &str, node: Node<'_>) -> Value {
     }
 }
 
+/// `import a.b as c, d` / `from m import x as y, z`: one row per name.
+/// `name` is the imported name (`a.b`, `x`), `extra.local` the alias.
+fn import_rows(path: &Path, source: &str, lines: &LineIndex, node: Node<'_>, include_text: bool, out: &mut Vec<CodeNode>) {
+    let from = node.kind() == "import_from_statement";
+    let module = node.child_by_field_name("module_name").map(|m| slice(source, m).to_owned());
+    let mut cursor = node.walk();
+    let names: Vec<Node<'_>> = node.children_by_field_name("name", &mut cursor).collect();
+    let single = names.len() == 1;
+    for item in names {
+        let (name_node, alias) = match item.kind() {
+            "aliased_import" => (item.child_by_field_name("name"), item.child_by_field_name("alias")),
+            _ => (Some(item), None),
+        };
+        let Some(name_node) = name_node else { continue };
+        let (start, end) = (item.start_byte(), item.end_byte());
+        let (line, column) = lines.position(start);
+        let (end_line, end_column) = lines.position(end);
+        let mut extra = BTreeMap::new();
+        if let Some(a) = alias {
+            extra.insert("local".to_owned(), Value::from(slice(source, a)));
+        }
+        if let Some(m) = &module {
+            extra.insert("module".to_owned(), Value::from(m.as_str()));
+        }
+        if from {
+            extra.insert("from".to_owned(), Value::Bool(true));
+        }
+        out.push(CodeNode {
+            kind: "import",
+            category: Category::Import,
+            lang: "py",
+            name: slice(source, name_node).to_owned(),
+            args: Vec::new(),
+            generics: Vec::new(),
+            text: if include_text { source[start..end].to_owned() } else { String::new() },
+            file: path.to_path_buf(),
+            start,
+            end,
+            name_span: Some((name_node.start_byte(), name_node.end_byte())),
+            // One name: DELETE removes the whole import line.
+            stmt_span: single.then(|| (node.start_byte(), node.end_byte())),
+            line,
+            column,
+            end_line,
+            end_column,
+            meta: BTreeMap::new(),
+            extra,
+        });
+    }
+}
+
 fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode>, String> {
     let mut parser = tree_sitter::Parser::new();
     parser
@@ -113,6 +165,10 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
     let mut out = Vec::new();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
+        if matches!(node.kind(), "import_statement" | "import_from_statement") {
+            import_rows(path, source, &lines, node, include_text, &mut out);
+            continue;
+        }
         let kind = match node.kind() {
             "call" => Some("call"),
             "function_definition" => Some(if method(node) { "method" } else { "function" }),

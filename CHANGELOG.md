@@ -5,14 +5,15 @@
 First version.
 
 ### Queries
-- `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python (tree-sitter) and Dockerfiles.
+- `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python, Rust, Go, C# (tree-sitter) and Dockerfiles.
+- Imports in every code backend: one `import` row per name (`extra.local` alias, path / module).
 - Portable categories (`call`, `function`, `type`, `variable`, `module`, `import`) and language kinds (`class`, `interface`, `method`, `arrow`, `import`, `export`, ...).
 - Fields: positions (`path:line:col`), `args` (callbacks as `<fn>`), `generics`, `extra.*`, file `meta.*`; field lists with index segments (`args[0]`).
 - Operators: comparisons, `LIKE` / `NOT LIKE`, `IN` / `NOT IN`, `IS [NOT] NULL`, `AND` / `OR` / `NOT`.
 - `INNER` / `LEFT` / `RIGHT` / `FULL OUTER JOIN` with hash joins for equality `ON`.
 
 ### Refactoring
-- `UPDATE ... SET name | text`, `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
+- `UPDATE ... SET name | text` (`SET name` on a call renames only the last callee segment: receivers are kept), `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
 - Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.
 - Refused: edits that overlap, break syntax (parser and semantic early errors), go stale, or target paths outside the working directory, inside `.git/`, or without a language backend.
 

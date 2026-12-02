@@ -273,15 +273,16 @@ impl Out<'_> {
     fn call(&mut self, n: Node<'_>) {
         let Some(callee) = n.child_by_field_name("function") else { return };
         let mut row = Row::new("call", n, slice(self.src, callee).to_owned());
-        row.name_span = Some(span(callee));
         row.stmt_span = Self::expr_stmt(n);
-        // `self.cache.get(k)` → method "get": handy for `extra.method = 'get'`.
+        // `self.cache.get(k)` → method "get". SET name renames only that last
+        // segment, so the receiver / path is never dropped.
         let last = match callee.kind() {
             "field_expression" => callee.child_by_field_name("field"),
             "scoped_identifier" => callee.child_by_field_name("name"),
-            "generic_function" => callee.child_by_field_name("function"),
+            "generic_function" => callee.child_by_field_name("function").map(last_segment),
             _ => None,
         };
+        row.name_span = Some(span(last.unwrap_or(callee)));
         if let Some(l) = last {
             row.extra.insert("method".into(), Value::Str(slice(self.src, l).to_owned()));
         }

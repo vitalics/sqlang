@@ -360,7 +360,16 @@ impl<'a> Visit<'a> for Collector<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        let mut row = Row::new("call", it.span, self.text(it.callee.span()).to_owned()).named(Some(it.callee.span()));
+        // `a.b.get(x)`: `name` is the whole callee, but SET name renames only
+        // `get`, so a method rename never drops the receiver.
+        let (name_span, method) = match &it.callee {
+            Expression::StaticMemberExpression(m) => (m.property.span, Some(m.property.name.to_string())),
+            other => (other.span(), None),
+        };
+        let mut row = Row::new("call", it.span, self.text(it.callee.span()).to_owned()).named(Some(name_span));
+        if let Some(m) = method {
+            row.extra.insert("method".into(), Value::Str(m));
+        }
         row.args = it.arguments.iter().map(|a| self.arg_value(a)).collect();
         if let Some(ta) = &it.type_arguments {
             row.generics = ta.params.iter().map(|t| self.text(t.span()).to_owned()).collect();

@@ -40,7 +40,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 same thing everywhere. Dockerfile has `stage` (module), `variable` (ARG/ENV),
 and `instruction` (call) kinds.
 
-| Kind | Category | JS / TS ✅ | Rust ✅ | Go | C# | Java | Python |
+| Kind | Category | JS / TS ✅ | Rust ✅ | Go ✅ | C# ✅ | Java | Python ✅ |
 |---|---|---|---|---|---|---|---|
 | `call` | call | `f()` | `f()` | `f()` | `F()` | `f()` | `f()` |
 | `macro` | call | | `m!()` | | | | |
@@ -59,6 +59,9 @@ and `instruction` (call) kinds.
 | `union` | type | | `union` | | | | |
 | `record` | type | | | | `record` | `record` | |
 | `typeAlias` | type | `type X =` | `type X =` | `type X =` | `using X =` | | `type X =` |
+| `definedType` (Go) | type | | | `type X int` | | | |
+| `property` (C#) | variable | | | | `int X { get; }` | | |
+| `delegate` (C#) | type | | | | `delegate void F()` | | |
 | `variable` | variable | `const` / `let` / `var` | `let` | `var`, `:=` | local | local | assignment |
 | `constant` | variable | | `const` | `const` | `const` | | |
 | `static` | variable | | `static` | | | | |
@@ -109,3 +112,30 @@ Empty `generics` is omitted from output.
 | `extra.path` / `extra.local` | `import`, `export` | Full `use` path / `as` alias |
 
 `DELETE` on an item removes its attributes too. `use a::{b, c}` gives one row per name; only a single-name `use` is deletable as a whole.
+
+## Go specifics
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.receiver` | `method` | `(u *User)` |
+| `extra.returns` | `function`, `method` | Result list text |
+| `extra.exported` | functions, types | Name starts with an upper-case letter |
+| `extra.test` | `function` | `TestX` / `BenchmarkX` / `FuzzX` / `ExampleX` in `*_test.go` |
+| `extra.method` | `call` | Selector field: `Println` in `fmt.Println(x)` |
+| `extra.path` | `import` | Import path; `name` is the alias or the last path segment |
+
+`G[int](x)` parses as a conversion to a generic type in Go's grammar; it is reported as a `call` because that is what it almost always is. `string(x)` and other conversions show up as calls too.
+
+## C# specifics
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.modifiers` | declarations | `["public", "static", "async"]` |
+| `extra.attributes` | declarations | Attribute names without the `Attribute` suffix: `["Fact"]` |
+| `extra.test` | methods | `[Fact]`, `[Theory]`, `[Test]`, `[TestCase]`, `[TestMethod]`, `[DataTestMethod]` |
+| `extra.base` | types | Base class and interfaces |
+| `extra.type` | members | Return / field / property type |
+| `extra.method` | `call` | Last name: `WriteLine` in `Console.WriteLine(x)` |
+| `extra.path` / `extra.global` / `extra.static` | `import` | `using` target and flags |
+
+Attributes are part of a declaration's span, so DELETE removes `[Fact]` together with the method.
