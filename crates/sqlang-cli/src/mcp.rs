@@ -39,10 +39,20 @@ fn kinds_help(registry: &Registry) -> String {
     parts.join("; ")
 }
 
+/// The `query` tool description (also printed by `sqlang agents-md`).
+pub fn query_description(registry: &Registry) -> String {
+    TOOL_DESCRIPTION.replace("{KINDS}", &kinds_help(registry))
+}
+
+/// The `mutate` tool description (also printed by `sqlang agents-md`).
+pub fn mutate_description() -> &'static str {
+    MUTATE_DESCRIPTION
+}
+
 fn tool_schema(registry: &Registry) -> Json {
     json!({
         "name": "query",
-        "description": TOOL_DESCRIPTION.replace("{KINDS}", &kinds_help(registry)),
+        "description": query_description(registry),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -180,7 +190,7 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Ind
             }
             if compact {
                 // Text only: no structuredContent, so the rows are not sent twice.
-                return json!({ "content": [{ "type": "text", "text": crate::compact::render(&rows, &out.warnings, out.files_searched) }], "isError": false });
+                return json!({ "content": [{ "type": "text", "text": crate::compact::render_with(&rows, &out.warnings, out.files_searched, out.coverage.as_deref()) }], "isError": false });
             }
             let body = json!({ "count": out.len(), "rows": rows, "warnings": out.warnings });
             json!({

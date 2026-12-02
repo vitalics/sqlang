@@ -97,8 +97,17 @@ fn warnings_line(warnings: &[String]) -> String {
 
 /// `files`: how many source files the query searched; shown in the header so
 /// an agent can trust that the answer is complete (0 = unknown, omitted).
+#[cfg(test)]
 pub fn render(rows: &[Value], warnings: &[String], files: usize) -> String {
-    let scope = if files > 0 { format!(" · {files} files searched") } else { String::new() };
+    render_with(rows, warnings, files, None)
+}
+
+/// `coverage`: what a name query covered, appended to the header line.
+pub fn render_with(rows: &[Value], warnings: &[String], files: usize, coverage: Option<&str>) -> String {
+    let mut scope = if files > 0 { format!(" · {files} files searched") } else { String::new() };
+    if let Some(c) = coverage {
+        scope.push_str(&format!(" · {c}"));
+    }
     if rows.is_empty() {
         return format!("0 rows{scope}{}", warnings_line(warnings));
     }

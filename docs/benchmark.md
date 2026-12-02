@@ -52,6 +52,18 @@ Same tasks, Claude Code's **default** settings (deferred MCP tool loading on), a
 
 - **CLI removes the MCP overhead:** no `ToolSearch` turn and no schema in the prompt. "Show X" tasks now cost the same as grep.
 - **Re-checking remains** on "every call site": +1–2 turns over grep. The transport was not the cause; trust in an unfamiliar tool is.
+- **Caveat: `cli` is not "sqlang only".** Claude Code auto-approves read-only shell commands, so with Bash available the agent can and does run `grep` even when only `sqlang` is allowed. The extra turns on "every call site" are exactly that: a `grep` re-check of a correct sqlang answer. This is also what happens in real use.
+
+After adding `sqlang agents-md` (the instructions block) and a coverage note in the result header (`· complete: direct calls and member calls (a.b.name), every file and language`), 4 runs each:
+
+| Task | cli turns (4 runs) | grep turns |
+|---|---|---|
+| Where is `normalizePath` defined | 2, 2, 2, 2 | 2 |
+| Show the test by name | 2, 2, 2, 2 | 2 |
+| Every call site | 2, 4, 4, 5 | 2 |
+
+"Show X" is now reliably on par with grep. "Every call site" still gets a grep re-check in 3 of 4 runs, despite the instructions saying results need no re-checking: model trust, not information, is the limit.
+
 - Recommended setup for Claude Code today: CLI via Bash (`allow: ["Bash(sqlang:*)"]`) plus a short syntax section in CLAUDE.md. Use MCP for clients without a shell.
 
 So the token savings in the sections above are real per answer, but they do not automatically become savings per task. That depends on how many turns the agent needs, and today a grep-trained model trusts grep more.

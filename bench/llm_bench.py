@@ -83,12 +83,10 @@ def run(prompt, mode):
 
 
 def cli_instructions():
-    """The MCP tool description, rewritten for the shell: same content, same size."""
-    req = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}) + "\n"
-    out = subprocess.run([BIN, "mcp"], input=req, capture_output=True, text=True).stdout
-    desc = json.loads(out)["result"]["tools"][0]["description"]
-    return (f"Search code with the shell command: {BIN} --compact \"<SQL>\" (run it in the repo root; "
-            f"output = rows with path:line). It is the only search tool available.\n" + desc)
+    """What a user would paste into CLAUDE.md: `sqlang agents-md`, with the
+    binary path substituted because the bench binary is not on PATH."""
+    text = subprocess.run([BIN, "agents-md"], capture_output=True, text=True).stdout
+    return text.replace("`sqlang ", f"`{BIN} ").replace("Bash(sqlang:*)", f"Bash({BIN}:*)")
 
 
 MODES["cli"] = {"allowed": f"Bash({BIN}:*)", "denied": DENY_ALWAYS.replace("Bash,", "") + ",Grep,Glob,Read,LS",

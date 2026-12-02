@@ -99,6 +99,9 @@ pub struct Output {
     pub joined: Option<Joined>,
     /// Source files the query searched (matched FROM and have a backend).
     pub files_searched: usize,
+    /// What a name query covered, stated so an agent does not re-check it
+    /// (`None` when WHERE has no name / method equality).
+    pub coverage: Option<String>,
 }
 
 impl Output {
@@ -213,6 +216,39 @@ fn method_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
         (Expr::Literal(Value::Str(v)), a) if is_method(a) => Some(v),
         _ => None,
     }
+}
+
+/// Coverage of the top-level name / method filter, in words. Exact about
+/// what was *not* searched, so the note is never an over-promise.
+fn coverage_note(filter: &Expr, alias: &str, entity: &str, from: &[String]) -> Option<String> {
+    // "every file" only when FROM did not narrow the search.
+    let scope = if from == ["*"] { "every file and language".to_owned() } else { format!("files matching {}", from.join(", ")) };
+    fn kinds(e: &Expr, alias: &str, name: &mut bool, method: &mut bool) -> bool {
+        match e {
+            Expr::Binary(BinOp::Or, l, r) => kinds(l, alias, name, method) && kinds(r, alias, name, method),
+            e if name_eq_hint(e, alias).is_some() => {
+                *name = true;
+                true
+            }
+            e if method_eq_hint(e, alias).is_some() => {
+                *method = true;
+                true
+            }
+            _ => false,
+        }
+    }
+    let calls = matches!(entity, "call" | "*" | "functionDefinition" | "functionDefenition");
+    eval::conjuncts(filter).into_iter().find_map(|c| {
+        let (mut name, mut method) = (false, false);
+        kinds(c, alias, &mut name, &mut method).then_some(match (name, method, calls) {
+            (true, true, _) => format!("complete: direct calls and member calls (a.b.name), {scope}"),
+            (true, false, true) => format!(
+                "exact `name` match; member calls a.b.name are NOT included (add OR {alias}.extra.method = '...')"
+            ),
+            (false, true, _) => format!("member calls by method name, {scope}"),
+            _ => format!("exact name match, {scope}"),
+        })
+    })
 }
 
 pub(crate) fn name_needles(expr: &Expr, alias: &str) -> Option<Vec<String>> {
@@ -438,6 +474,7 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
 
     let mut out = Output { fields: q.fields.clone(), ..Output::default() };
     out.files_searched = files.iter().filter(|f| registry.for_path(f).is_some()).count();
+    out.coverage = q.filter.as_ref().and_then(|f| coverage_note(f, &q.alias, &q.entity, &q.from));
     // Without ORDER BY a LIMIT can stop early, so files go in bounded chunks;
     // otherwise everything is parsed in one parallel pass.
     let chunk = match (q.limit, &q.order_by) {

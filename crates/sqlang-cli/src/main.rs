@@ -26,10 +26,13 @@ fn registry() -> Registry {
 
 const USAGE: &str = "\
 Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' LIMIT 1\"
+       sqlang help             # show this help and exit
        sqlang mcp [cache flags]   # MCP server over stdio
        sqlang index [--index-location <path>]   # build the name index
+       sqlang agents-md           # print a CLAUDE.md / AGENTS.md section: use sqlang via the shell
 
 Flags:
+  -h, --help                  show this help and exit
   --json                      JSON rows (field list applies)
   --compact                   token-lean text: table, or blocks when text is selected
   --stats                     print cache hits / misses to stderr
@@ -45,6 +48,7 @@ Cache (like eslint --cache):
 /// Flags shared by the CLI and `sqlang mcp`.
 #[derive(Debug, Default)]
 pub struct Flags {
+    pub help: bool,
     pub json: bool,
     pub compact: bool,
     pub stats: bool,
@@ -64,6 +68,7 @@ impl Flags {
         let mut it = args.into_iter();
         while let Some(a) = it.next() {
             match a.as_str() {
+                "-h" | "--help" => f.help = true,
                 "--json" => f.json = true,
                 "--compact" => f.compact = true,
                 "--stats" => f.stats = true,
@@ -101,8 +106,21 @@ impl Flags {
     }
 }
 
+fn help_text() -> String {
+    let langs: Vec<_> = registry().languages().map(|l| l.id()).collect();
+    format!("{USAGE}\n\nLanguages: {}", langs.join(", "))
+}
+
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "help") {
+        println!("{}", help_text());
+        return ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|a| a == "agents-md") {
+        print!("{}", agents_md(&registry()));
+        return ExitCode::SUCCESS;
+    }
     let is_mcp = args.first().is_some_and(|a| a == "mcp");
     let is_index = args.first().is_some_and(|a| a == "index");
     if is_mcp || is_index {
@@ -115,6 +133,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if flags.help {
+        println!("{}", help_text());
+        return ExitCode::SUCCESS;
+    }
     let cwd = std::env::current_dir().expect("cwd");
     let cache = flags.load_cache(&cwd);
     let index_path = cwd.join(flags.index_location.clone().unwrap_or_else(|| sqlang_core::DEFAULT_INDEX_LOCATION.into()));
@@ -163,8 +185,7 @@ fn main() -> ExitCode {
 
     let query = flags.rest.join(" ");
     if query.is_empty() {
-        let langs: Vec<_> = registry().languages().map(|l| l.id()).collect();
-        eprintln!("{USAGE}\n\nLanguages: {}", langs.join(", "));
+        eprintln!("{}", help_text());
         return ExitCode::FAILURE;
     }
 
@@ -233,7 +254,7 @@ fn main() -> ExitCode {
         eprintln!("warning: {w}");
     }
     if flags.compact {
-        println!("{}", compact::render(&out.projected(), &out.warnings, out.files_searched));
+        println!("{}", compact::render_with(&out.projected(), &out.warnings, out.files_searched, out.coverage.as_deref()));
         return ExitCode::SUCCESS;
     }
     if flags.json {
@@ -334,4 +355,23 @@ fn mutate(
         eprintln!("dry run: {} edit(s) in {n} file(s); re-run with --write to apply", plan.edits());
     }
     ExitCode::SUCCESS
+}
+
+/// A section for CLAUDE.md / AGENTS.md: using sqlang through the shell costs
+/// no MCP schema and no tool-loading turn (measured in docs/benchmark.md).
+fn agents_md(registry: &Registry) -> String {
+    format!(
+        "## Code search and refactoring: sqlang\n\n\
+Use `sqlang` (SQL over the code base) instead of grep to find definitions, call sites, tests and imports, \
+and to show a block of code. Results are exact rows with `path:line`, and the header says what was covered, \
+so they do not need re-checking with grep.\n\n\
+Run from the repo root: `sqlang --compact \"<SQL>\"`\n\n\
+```\n{}\n```\n\n\
+Refactoring: same command; prints a diff, add `--write` to apply.\n\n\
+```\n{}\n```\n\n\
+Allow it without prompts in `.claude/settings.json`:\n\n\
+```json\n{{ \"permissions\": {{ \"allow\": [\"Bash(sqlang:*)\"] }} }}\n```\n",
+        mcp::query_description(registry),
+        mcp::mutate_description()
+    )
 }

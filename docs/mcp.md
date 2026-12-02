@@ -23,6 +23,16 @@ Other clients (JSON config):
 
 The server searches its working directory unless a call passes `cwd`. `sqlang mcp --index` uses the name index ([index.md](index.md)) and reloads it when `sqlang index` rewrites it. `sqlang mcp --scip index.scip` loads a semantic index for `RENAME` and `extra.symbol`; the server reloads it whenever the file changes, so an agent can re-run the indexer after editing. `sqlang mcp --cache` keeps parsed rows in memory between calls and persists them ([cache.md](cache.md)).
 
+## Without MCP: shell + instructions
+
+In Claude Code the CLI is cheaper than the MCP server: Bash is always loaded, so there is no tool schema in the prompt and no tool-loading turn ([benchmark](benchmark.md#cli-instead-of-mcp)).
+
+```bash
+sqlang agents-md >> CLAUDE.md          # or AGENTS.md for Codex and others
+```
+
+It prints a section with the query and refactoring syntax, how to run it, and the permission to add to `.claude/settings.json` (`"allow": ["Bash(sqlang:*)"]`).
+
 ## Tool: `query`
 
 Read-only (`readOnlyHint: true`). The description holds the grammar, so the agent needs no extra docs. Both tools together cost ~530 tokens once per session.

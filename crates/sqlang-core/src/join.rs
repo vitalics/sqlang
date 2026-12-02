@@ -267,5 +267,6 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
         fields: q.fields.clone(),
         joined: Some(Joined { aliases, tuples }),
         files_searched: main_files,
+        coverage: None,
     })
 }

@@ -86,7 +86,7 @@ fn compact_is_the_default_format() {
         call(4, json!({"sql":"SELECT call FROM '*'","format":"xml"})),
     ]);
     let text = |i: usize| r[i]["result"]["content"][0]["text"].as_str().unwrap().to_owned();
-    assert_eq!(text(0), "2 rows · 1 files searched\nline:col\tname\njs/source.test.ts\n  2:1\ttest\n  4:1\ttest");
+    assert_eq!(text(0), "2 rows · 1 files searched · exact `name` match; member calls a.b.name are NOT included (add OR c.extra.method = '...')\nline:col\tname\njs/source.test.ts\n  2:1\ttest\n  4:1\ttest");
     assert_eq!(text(1), "1 rows · 1 files searched\n\njs/source.test.ts:2\ntest('simple test', (arg) => {expect(arg).toBeDefined()})");
     assert_eq!(text(2), "0 rows", "no file matched: no scope suffix");
     assert!(r[0]["result"].get("structuredContent").is_none(), "compact: rows are not sent twice");

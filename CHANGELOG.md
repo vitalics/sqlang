@@ -24,6 +24,8 @@ First version.
 - `RENAME <entity> ... TO '<new>'` / `RENAME SYMBOL '...' TO '...'` with `--scip index.scip`: semantic rename of one symbol across files; refuses on an out-of-date index. Rows get `extra.symbol` / `extra.definition`.
 
 ### Agents
+- `sqlang agents-md`: CLAUDE.md / AGENTS.md section for using sqlang through the shell (no MCP overhead).
+- Result headers state coverage for name queries (`complete: direct calls and member calls ...`, or what is not included).
 - `sqlang mcp`: `query` (read-only) and `mutate` tools; compact text output by default (`format: json` available); ~530 tokens of tool descriptions.
 - Token benchmark on random targets: `bench/bench_repo.py`.
 
