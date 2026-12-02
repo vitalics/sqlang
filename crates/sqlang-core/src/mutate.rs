@@ -13,6 +13,18 @@ fn loc(n: &CodeNode, cwd: &Path) -> String {
     format!("{}:{}:{}", rel.display(), n.line, n.column)
 }
 
+/// A file named in a statement (`INSERT INTO '<file>'`): relative to cwd,
+/// no `..`. Absolute paths are refused even when they point inside cwd, so a
+/// statement means the same thing wherever it runs. `edit::confine` then
+/// resolves symlinks and checks the real location.
+fn user_path(cwd: &Path, file: &str) -> Result<PathBuf, Error> {
+    let p = Path::new(file);
+    if p.is_absolute() || p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(Error::Edit(format!("{file}: use a path relative to the working directory, without '..'")));
+    }
+    Ok(cwd.join(p))
+}
+
 fn read(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|e| Error::Edit(format!("{}: {e}", path.display())))
 }
@@ -143,7 +155,7 @@ fn anchor(q: &Query, file: &Path, registry: &Registry, opts: &Options) -> Result
 }
 
 fn plan_insert(file: &str, position: &Position, values: &[String], registry: &Registry, opts: &Options) -> Result<Plan, Error> {
-    let path = opts.cwd.join(file);
+    let path = user_path(opts.cwd, file)?;
     let before = std::fs::read_to_string(&path).ok();
     let src = before.as_deref().unwrap_or("");
     let code = values.join("\n");
@@ -188,7 +200,7 @@ fn plan_insert(file: &str, position: &Position, values: &[String], registry: &Re
 }
 
 fn plan_upsert(entity: &str, file: &str, values: &[String], registry: &Registry, opts: &Options) -> Result<Plan, Error> {
-    let path = opts.cwd.join(file);
+    let path = user_path(opts.cwd, file)?;
     let lang = registry
         .for_path(&path)
         .ok_or_else(|| Error::Edit(format!("{file}: no language backend for this extension")))?;

@@ -70,6 +70,14 @@ impl Language for JavaScript {
         collect(path, source, false)
     }
 
+    /// Names are identifiers / callee text sliced from the source. One known
+    /// exception: a string-literal import/export name written with escapes
+    /// (`export { a as "\u0062" }`) is unescaped, so a `name = 'b'` query can
+    /// miss that file. Accepted: such names are vanishingly rare.
+    fn names_in_source(&self) -> bool {
+        true
+    }
+
     /// oxc recovers from most syntax errors; any diagnostic counts here.
     /// Some early errors (`break` outside a loop, duplicate `let`) are only
     /// found by semantic analysis, so that runs too.

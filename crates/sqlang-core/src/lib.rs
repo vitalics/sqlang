@@ -184,6 +184,28 @@ fn name_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
     }
 }
 
+/// Literal names a row must have, from a top-level `x.name = 'lit'` or
+/// `x.name IN (...)` conjunct. `None` = no usable hint. Placeholders like
+/// `<anonymous>` are synthetic (not in the source), so they disable it.
+fn name_needles(expr: &Expr, alias: &str) -> Option<Vec<String>> {
+    fn one(e: &Expr, alias: &str, out: &mut Vec<String>) -> bool {
+        match e {
+            Expr::Binary(BinOp::Or, l, r) => one(l, alias, out) && one(r, alias, out),
+            e => match name_eq_hint(e, alias) {
+                Some(v) if !v.is_empty() && !v.starts_with('<') => {
+                    out.push(v.to_owned());
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+    eval::conjuncts(expr).into_iter().find_map(|c| {
+        let mut out = Vec::new();
+        one(c, alias, &mut out).then_some(out)
+    })
+}
+
 /// Paths in warnings are relative to the working directory: absolute paths
 /// cost agent context on every response.
 fn rel(file: &Path, cwd: &Path) -> String {
@@ -206,6 +228,15 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
             Ok(s) => s,
             Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
         };
+        // Prefilter: a file without any of the wanted names cannot match, so
+        // skip parsing it. This is what keeps `name = '...'` queries fast on
+        // big repos without an index.
+        if lang.names_in_source()
+            && let Some(needles) = q.filter.as_ref().and_then(|f| name_needles(f, &q.alias))
+            && !needles.iter().any(|n| read.contains(n.as_str()))
+        {
+            return FileResult::Rows(Vec::new());
+        }
         let nodes = match opts.cache {
             Some(cache) => cache.extract(lang, file, &md, &read),
             None => lang.extract_spans(file, &read),

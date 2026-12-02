@@ -45,6 +45,11 @@ pub trait Language: Send + Sync {
 
     /// Backends with incomplete syntax validation can disable write statements.
     fn supports_writes(&self) -> bool { true }
+
+    /// `true` if every row's `name` appears verbatim in the file's source
+    /// (no normalization, no synthetic names except `<...>` placeholders).
+    /// Lets the core skip parsing files that cannot match `WHERE x.name = '...'`.
+    fn names_in_source(&self) -> bool { false }
 }
 
 /// A language-specific node kind, e.g. `struct` in category `type`.
