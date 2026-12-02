@@ -12,10 +12,11 @@
 | [languages.md](languages.md) | Architecture and how to add a new language |
 | [benchmark.md](benchmark.md) | Token cost vs grep + file reads, how to reproduce |
 | [comparison.md](comparison.md) | SQL-lang vs CodeQL, Semgrep, ast-grep, grep |
+| [testing.md](testing.md) | Reproducible fuzz tests, mutation testing, coverage |
 
 Quick start:
 
 ```bash
 cargo install --path crates/sqlang-cli
-sqlang "SELECT functionDefinition AS fn FROM '*.test.ts' WHERE fn.args[0] = 'simple test' LIMIT 1"
+sqlang "SELECT function AS f (path, line, text) FROM 'source.test.ts' WHERE f.name = 'helper' LIMIT 1"
 ```

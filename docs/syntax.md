@@ -107,23 +107,25 @@ Not supported yet: arithmetic (`+`, `-`), `GROUP BY` / `COUNT`, subqueries outsi
 `EXPLAIN <SELECT>` shows what the engine will do; `EXPLAIN ANALYZE <SELECT>` also runs the query and reports what happened. Use it when a query is slow or returns nothing.
 
 ```
-$ sqlang "EXPLAIN ANALYZE SELECT function AS f (path, line) FROM '*.ts' WHERE f.name = 'normalizePath' LIMIT 1"
+$ sqlang "EXPLAIN ANALYZE SELECT function AS f (path, line) FROM 'crates/**/*.rs' WHERE f.name = 'explain' LIMIT 1"
 SELECT function AS f
   entity:    function → categories [function] in every language
-  from:      '*.ts' (file name, any directory) · .gitignore and hidden files skipped
-  walk:      ./ (whole tree) (parallel)
-  prefilter: name in ['normalizePath']: files without any of these are not parsed (js, py, rust, go, csharp)
-  where:     f.name = 'normalizePath'
+  from:      'crates/**/*.rs' (path from cwd) · .gitignore and hidden files skipped
+  walk:      crates/ (parallel)
+  prefilter: name in ['explain']: files without any of these are not parsed (js, py, rust, go, csharp)
+  where:     f.name = 'explain'
   limit:     1; scanning stops once 1 rows are found
   fields:    (path, line)
   cache:     off
+  index:     off
   symbols:   off
 actual:
-  files:     2927 walked → 609 matched FROM → 609 with a backend → 452 skipped by prefilter, 60 parsed, 0 from cache, 0 unreadable / unparsable
-  rows:      19086 extracted → 2370 match the entity → 1 pass WHERE → 1 returned
-  early stop: LIMIT reached before all files were scanned
-  time:      walk 26.7 ms · scan 20.8 ms (parallel) · sort 0.0 ms · total 47.6 ms
+  files:     83 walked → 74 matched FROM → 74 with a backend → 0 skipped by index (not read), 65 skipped by prefilter, 9 parsed, 0 from cache, 0 unreadable / unparsable
+  rows:      2475 extracted → 190 match the entity → 2 pass WHERE → 1 returned
+  time:      walk 7.4 ms · scan 39.4 ms (parallel) · sort 0.0 ms · total 47.8 ms
 ```
+
+This is a snapshot from this repository; file counts and timings change as the repository changes. `EXPLAIN` prints the plan without reading files. `EXPLAIN ANALYZE` executes the SELECT and adds `actual`, including index skips, parse/cache counts, join-step notes, and timings.
 
 | Line | Tells you |
 |---|---|
@@ -137,6 +139,7 @@ actual:
 | `actual: files` | Where files were lost: walked → glob → backend → prefilter → parsed / cached / unparsable |
 | `actual: rows` | Where rows were lost: extracted → entity → WHERE → returned |
 | `actual: time` | Directory walk vs parallel scan vs sort; per join step: strategy, sizes, time |
+| `index` | Whether the name index is enabled and usable for this filter |
 
 `EXPLAIN` works for SELECT only. To see what a write statement would do, run it without `--write`: the diff is the plan.
 

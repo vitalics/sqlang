@@ -94,6 +94,7 @@ sqlang "SELECT function AS f (path, line, name) FROM 'src/**/*.rs' WHERE f.extra
 | [Languages](docs/languages.md) | Architecture, adding a language backend |
 | [Benchmark](docs/benchmark.md) | Token measurements and reproduction |
 | [Comparison](docs/comparison.md) | vs CodeQL, ast-grep, Semgrep, grep, LSP |
+| [Testing](docs/testing.md) | Deterministic fuzz cases, mutation testing, and coverage commands |
 
 ## Development
 
@@ -102,7 +103,11 @@ cargo test                    # unit + end-to-end + MCP tests
 cargo clippy --all-targets
 cargo bench -p sqlang-lang-js --bench traversal       # runtime scaling
 python3 bench/bench_repo.py <repo> target/release/sqlang  # token benchmark (pip install tiktoken)
+cargo test -p sqlang-core --test query_fuzz             # 2,768 reproducible parser mutations
+cargo test -p sqlang-cli --test explain_properties      # generated EXPLAIN ANALYZE invariants
 ```
+
+For code mutation runs with `cargo-mutants`, commands and interpretation are in [Testing](docs/testing.md). `EXPLAIN ANALYZE` prints the plan plus file and row counts; `EXPLAIN` prints the plan without scanning files. See [syntax](docs/syntax.md#explain-and-explain-analyze).
 
 | Crate | Role |
 |---|---|
