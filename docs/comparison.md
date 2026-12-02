@@ -53,4 +53,4 @@ SELECT call AS c FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = 'simple 
 1. **Built for agents.** The design goal is output size (field selection, `<fn>` collapsing, relative paths), and MCP comes built in.
 2. **Syntax LLMs already know.** SQL needs no learning, and the MCP tool description is the whole manual.
 3. **Nothing to set up.** No database, no build, no language server. Point it at a directory.
-4. **Syntactic only, by design for now.** No types, no data flow. For those questions, use CodeQL or an LSP.
+4. **Syntactic by default, semantic when you bring an index.** With `--scip` (from rust-analyzer, scip-typescript, ...), rows carry symbols and `RENAME` follows the compiler's name resolution. Data flow and taint are still CodeQL territory.

@@ -13,6 +13,7 @@ sqlang-lang-js = { path = "crates/sqlang-lang-js" }
 sqlang-lang-py = { path = "crates/sqlang-lang-py" }
 sqlang-lang-rust = { path = "crates/sqlang-lang-rust" }
 sqlang-lang-go = { path = "crates/sqlang-lang-go" }
+sqlang-scip = { path = "crates/sqlang-scip" }
 sqlang-lang-csharp = { path = "crates/sqlang-lang-csharp" }
 sqlang-lang-docker = { path = "crates/sqlang-lang-docker" }
 thiserror = "2"

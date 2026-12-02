@@ -11,8 +11,10 @@ mod meta;
 mod node;
 mod project;
 mod query;
+mod symbols;
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::Path;
 
 use globset::{Glob, GlobSetBuilder};
@@ -25,8 +27,9 @@ pub use node::{Category, CodeNode, LineIndex, Value};
 pub use join::Joined;
 pub use project::{FIELDS, FieldPath, project, project_joined};
 pub use edit::{FileChange, Plan, TextEdit};
+pub use symbols::{ByteOccurrence, Document as SymbolDocument, Encoding as SymbolEncoding, Occurrence, SymbolIndex};
 pub use mutate::plan;
-pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, SETTABLE, Statement, parse, parse_statement};
+pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -248,6 +251,22 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
         Ok(n) => n,
         Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
+    // SCIP: symbol at each byte offset where an occurrence starts.
+    let mut symbol_at: HashMap<usize, (String, bool)> = HashMap::new();
+    if let Some(doc) = opts.symbols.and_then(|ix| ix.document(Path::new(&rel(file, opts.cwd)))) {
+        if source.is_none() {
+            source = std::fs::read_to_string(file).ok();
+        }
+        if let Some(src) = &source {
+            for o in doc.resolve(src) {
+                // Definitions win when a reference shares the start offset.
+                let e = symbol_at.entry(o.start).or_insert_with(|| (o.symbol.to_owned(), o.definition));
+                if o.definition && !e.1 {
+                    *e = (o.symbol.to_owned(), true);
+                }
+            }
+        }
+    }
     let mut rows = Vec::new();
     let filter_needs_text = q.filter.as_ref().is_some_and(|expr| needs_text(expr, &q.alias, false));
     for mut node in nodes {
@@ -255,6 +274,10 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
             continue;
         }
         node.meta = file_meta.clone();
+        if let Some((sym, def)) = symbol_at.get(&node.name_span.map_or(node.start, |s| s.0)) {
+            node.extra.insert("symbol".into(), Value::Str(sym.clone()));
+            node.extra.insert("definition".into(), Value::Bool(*def));
+        }
         if let Some(filter) = &q.filter {
             if filter_needs_text && let Err(e) = fill_text_from_file(&mut node, &mut source, file) {
                 return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd)));
@@ -284,11 +307,19 @@ pub struct Options<'a> {
     pub cwd: &'a Path,
     /// Reuse rows of unchanged files. The caller decides when to `save` it.
     pub cache: Option<&'a Cache>,
+    /// Semantic index (SCIP): rows get `extra.symbol` / `extra.definition`,
+    /// and `RENAME` can rewrite every occurrence of a symbol.
+    pub symbols: Option<&'a SymbolIndex>,
 }
 
 impl<'a> Options<'a> {
     pub fn new(cwd: &'a Path) -> Self {
-        Options { cwd, cache: None }
+        Options { cwd, cache: None, symbols: None }
+    }
+
+    pub fn symbols(mut self, index: &'a SymbolIndex) -> Self {
+        self.symbols = Some(index);
+        self
     }
 
     pub fn cache(mut self, cache: &'a Cache) -> Self {

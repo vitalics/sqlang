@@ -25,4 +25,5 @@ sqlang-lang-rust = { workspace = true, optional = true }
 sqlang-lang-go = { workspace = true, optional = true }
 sqlang-lang-csharp = { workspace = true, optional = true }
 sqlang-lang-docker = { workspace = true, optional = true }
+sqlang-scip.workspace = true
 serde_json.workspace = true

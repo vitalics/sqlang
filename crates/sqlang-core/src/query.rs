@@ -16,7 +16,7 @@ const KEYWORDS: &[&str] = &[
     "SELECT", "AS", "FROM", "WHERE", "LIMIT", "AND", "OR", "NOT", "LIKE", "TRUE", "FALSE", "NULL",
     "ORDER", "BY", "ASC", "DESC", "IS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "ON",
     "IN", "UPDATE", "SET", "DELETE", "INSERT", "INTO", "UPSERT", "VALUES", "BEFORE", "AFTER", "AT", "START",
-    "END",
+    "END", "RENAME", "SYMBOL", "TO",
 ];
 const OPERATORS: &[&str] = &[
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", ".", ",", "(", ")", "[",
@@ -204,6 +204,17 @@ pub enum Statement {
     /// `UPSERT <entity> INTO '<file>' VALUES ('code', ...)`: replace the node
     /// with the same kind and name, or append when there is none.
     Upsert { entity: String, file: String, values: Vec<String> },
+    /// `RENAME <entity> [AS a] FROM '<glob>' [WHERE ...] TO '<new>'` or
+    /// `RENAME SYMBOL '<scip symbol>' TO '<new>'`: rewrite every occurrence of
+    /// one semantic symbol (needs a SCIP index).
+    Rename { target: RenameTarget, to: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RenameTarget {
+    /// The symbol of the rows a query matches (must be exactly one).
+    Query(Query),
+    Symbol(String),
 }
 
 /// Fields `UPDATE ... SET` can write.
@@ -622,6 +633,22 @@ impl Parser {
                 let values = self.values()?;
                 Statement::Insert { file, position, values }
             }
+            Tok::Kw("RENAME") => {
+                self.bump();
+                let target = if self.eat(&Tok::Kw("SYMBOL")) {
+                    RenameTarget::Symbol(self.string()?)
+                } else {
+                    let mut q = self.target()?;
+                    q.filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
+                    RenameTarget::Query(q)
+                };
+                self.expect(Tok::Kw("TO"), "TO")?;
+                let to = self.string()?;
+                if to.is_empty() || to.chars().any(char::is_whitespace) {
+                    return Err(Error::Syntax(format!("RENAME ... TO '{to}': expected a single identifier")));
+                }
+                Statement::Rename { target, to }
+            }
             Tok::Kw("UPSERT") => {
                 self.bump();
                 let entity = self.ident("entity")?;
@@ -630,7 +657,7 @@ impl Parser {
                 let values = self.values()?;
                 Statement::Upsert { entity, file, values }
             }
-            _ => return self.err("SELECT, UPDATE, DELETE, INSERT or UPSERT"),
+            _ => return self.err("SELECT, UPDATE, DELETE, INSERT, UPSERT or RENAME"),
         };
         self.expect(Tok::Eof, "end of statement")?;
         Ok(st)

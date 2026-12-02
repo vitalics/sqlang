@@ -53,11 +53,13 @@ UPDATE <entity> AS a FROM '<glob>' SET a.name | a.text = '<value>' [WHERE ...] [
 DELETE <entity> AS a FROM '<glob>' [WHERE ...]
 INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT ...) | AFTER (SELECT ...)] VALUES ('<code>', ...)
 UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
+RENAME <entity> AS a FROM '<glob>' [WHERE ...] TO '<new>'      -- with --scip index.scip
 ```
 
 - **Entities:** categories `call`, `function`, `type`, `variable`, `module`, `import`, or a language kind (`class`, `interface`, `method`, `arrow`, `export`, ...). See [kinds](docs/kinds.md).
 - **Fields:** `kind`, `category`, `lang`, `name`, `args`, `generics`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*`. A field list such as `(path, line, args[0])` picks what comes back; the default is everything except `meta`.
 - **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `NOT LIKE` `IN (...)` `NOT IN (...)` `IS [NOT] NULL` `AND` `OR` `NOT`, plus the JS forms `===` `&&` `||` `!`.
+- **RENAME** rewrites every occurrence of one *symbol* from a SCIP index (rust-analyzer, scip-typescript, scip-python, scip-go, scip-dotnet): no same-name collisions, uses as values included. See [refactoring](docs/refactoring.md#rename-by-meaning-not-by-name-scip).
 - **Writes are dry runs** that print a diff; `--write` (CLI) or `apply: true` (MCP) applies them. Edits that would break syntax, overlap, or touch anything outside the working directory, `.git/` or non-source files are refused. See [refactoring](docs/refactoring.md).
 
 ## Languages
@@ -109,6 +111,7 @@ python3 bench/bench_repo.py <repo> target/release/sqlang  # token benchmark (pip
 | `crates/sqlang-lang-go` | Go backend (tree-sitter) |
 | `crates/sqlang-lang-csharp` | C# backend (tree-sitter) |
 | `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
+| `crates/sqlang-scip` | Reads SCIP indexes for `RENAME` and `extra.symbol` |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |
 
 ## License

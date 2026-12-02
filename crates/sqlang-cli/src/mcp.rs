@@ -56,7 +56,35 @@ fn tool_schema(registry: &Registry) -> Json {
     })
 }
 
-fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>) -> Json {
+/// The SCIP index named by `sqlang mcp --scip`, reloaded when the file
+/// changes: agents re-run the indexer after editing, and RENAME refuses to
+/// work from a stale index.
+pub struct Symbols {
+    path: Option<PathBuf>,
+    loaded: std::cell::RefCell<Option<(std::time::SystemTime, std::rc::Rc<sqlang_core::SymbolIndex>)>>,
+}
+
+impl Symbols {
+    pub fn new(path: Option<PathBuf>) -> Symbols {
+        Symbols { path, loaded: Default::default() }
+    }
+
+    fn get(&self) -> Result<Option<std::rc::Rc<sqlang_core::SymbolIndex>>, String> {
+        let Some(path) = &self.path else { return Ok(None) };
+        let mtime = std::fs::metadata(path).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut slot = self.loaded.borrow_mut();
+        if let Some((t, ix)) = slot.as_ref()
+            && *t == mtime
+        {
+            return Ok(Some(ix.clone()));
+        }
+        let ix = std::rc::Rc::new(sqlang_scip::load(path)?);
+        *slot = Some((mtime, ix.clone()));
+        Ok(Some(ix))
+    }
+}
+
+fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, symbols: &Symbols) -> Json {
     let Some(sql) = args.get("sql").and_then(Json::as_str) else {
         return tool_error("missing required argument 'sql'");
     };
@@ -71,9 +99,16 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>) -> Json {
         Some(other) => return tool_error(&format!("unknown format '{other}': use compact or json")),
     };
 
+    let ix = match symbols.get() {
+        Ok(ix) => ix,
+        Err(e) => return tool_error(&e),
+    };
     let mut opts = Options::new(&cwd);
     if let Some(c) = cache {
         opts = opts.cache(c);
+    }
+    if let Some(ix) = &ix {
+        opts = opts.symbols(ix);
     }
     let result = execute_with(sql, registry, &opts);
     // The server is long-lived: the cache stays warm in memory between calls,
@@ -114,6 +149,7 @@ UPDATE <entity> AS a FROM '<glob>' SET a.name|a.text = '<value>' [WHERE ..] [LIM
 DELETE <entity> AS a FROM '<glob>' [WHERE ..]  -- removes the whole statement
 INSERT INTO '<file>' [AT START|AT END|BEFORE (SELECT <entity> AS x WHERE ..)|AFTER (..)] VALUES ('<code>',..)
 UPSERT <entity> INTO '<file>' VALUES ('<code>')  -- replace same kind+name, else append
+RENAME <entity> AS a FROM '<glob>' WHERE .. TO '<new>'  -- every occurrence of that symbol (server needs --scip)
 Strings support \\n \\t.";
 
 fn mutate_schema() -> Json {
@@ -135,7 +171,7 @@ fn mutate_schema() -> Json {
     })
 }
 
-fn call_mutate(args: &Json, registry: &Registry) -> Json {
+fn call_mutate(args: &Json, registry: &Registry, symbols: &Symbols) -> Json {
     let Some(sql) = args.get("sql").and_then(Json::as_str) else {
         return tool_error("missing required argument 'sql'");
     };
@@ -149,7 +185,15 @@ fn call_mutate(args: &Json, registry: &Registry) -> Json {
         Ok(s) => s,
         Err(e) => return tool_error(&e.to_string()),
     };
-    let plan = match sqlang_core::plan(&statement, registry, &Options::new(&cwd)) {
+    let ix = match symbols.get() {
+        Ok(ix) => ix,
+        Err(e) => return tool_error(&e),
+    };
+    let mut opts = Options::new(&cwd);
+    if let Some(ix) = &ix {
+        opts = opts.symbols(ix);
+    }
+    let plan = match sqlang_core::plan(&statement, registry, &opts) {
         Ok(p) => p,
         Err(e) => return tool_error(&e.to_string()),
     };
@@ -186,7 +230,7 @@ fn tool_error(msg: &str) -> Json {
     json!({ "content": [{ "type": "text", "text": msg }], "isError": true })
 }
 
-fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>) -> Option<Json> {
+fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>, symbols: &Symbols) -> Option<Json> {
     let id = req.get("id")?.clone(); // notifications have no id → no response
     let method = req.get("method").and_then(Json::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Json::Null);
@@ -206,8 +250,8 @@ fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>) -> Option<Json
         "ping" => json!({}),
         "tools/list" => json!({ "tools": [tool_schema(registry), mutate_schema()] }),
         "tools/call" => match params.get("name").and_then(Json::as_str) {
-            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache),
-            Some("mutate") => call_mutate(params.get("arguments").unwrap_or(&Json::Null), registry),
+            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache, symbols),
+            Some("mutate") => call_mutate(params.get("arguments").unwrap_or(&Json::Null), registry, symbols),
             other => {
                 return Some(rpc_error(id, -32602, &format!("unknown tool {other:?}")));
             }
@@ -221,7 +265,8 @@ fn rpc_error(id: Json, code: i64, message: &str) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-pub fn serve(registry: &Registry, cache: Option<&Cache>) -> std::io::Result<()> {
+pub fn serve(registry: &Registry, cache: Option<&Cache>, scip: Option<PathBuf>) -> std::io::Result<()> {
+    let symbols = Symbols::new(scip);
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -230,7 +275,7 @@ pub fn serve(registry: &Registry, cache: Option<&Cache>) -> std::io::Result<()> 
             continue;
         }
         let response = match serde_json::from_str::<Json>(&line) {
-            Ok(req) => handle(&req, registry, cache),
+            Ok(req) => handle(&req, registry, cache, &symbols),
             Err(e) => Some(rpc_error(Json::Null, -32700, &format!("parse error: {e}"))),
         };
         if let Some(resp) = response {

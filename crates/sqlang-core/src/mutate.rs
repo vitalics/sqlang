@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::edit::{Builder, Overlap, Plan, TextEdit};
 use crate::eval::{self, Scope};
-use crate::query::{Expr, Position, Query, Statement};
+use crate::query::{Expr, Position, Query, RenameTarget, Statement};
 use crate::{Category, CodeNode, Entity, Error, Options, Registry, Value};
 
 fn loc(n: &CodeNode, cwd: &Path) -> String {
@@ -284,6 +284,82 @@ fn entity_name(e: &Entity) -> String {
     }
 }
 
+/// RENAME via the semantic index: every occurrence of one symbol, in every
+/// file the index knows, including references that are not rows (a function
+/// passed as a value, a type in a signature). Refuses when the index is stale.
+fn plan_rename(target: &RenameTarget, to: &str, registry: &Registry, opts: &Options) -> Result<Plan, Error> {
+    let index = opts
+        .symbols
+        .ok_or_else(|| Error::Edit("RENAME needs a semantic index: pass --scip <index.scip>".into()))?;
+    // (symbol, document for file-local symbols)
+    let (symbol, local_doc): (String, Option<PathBuf>) = match target {
+        RenameTarget::Symbol(s) => (s.clone(), None),
+        RenameTarget::Query(q) => {
+            let (rows, _) = target_rows(q, registry, opts)?;
+            let mut found: Vec<(String, Option<PathBuf>)> = Vec::new();
+            for r in &rows {
+                if let Some(Value::Str(sym)) = r.extra.get("symbol") {
+                    let doc = crate::symbols::is_local(sym)
+                        .then(|| r.file.strip_prefix(opts.cwd).unwrap_or(&r.file).to_path_buf());
+                    if !found.iter().any(|(s, d)| s == sym && *d == doc) {
+                        found.push((sym.clone(), doc));
+                    }
+                }
+            }
+            match found.len() {
+                1 => found.remove(0),
+                0 => {
+                    return Err(Error::Edit(format!(
+                        "RENAME: {} row(s) matched, none has a symbol in the index; the index is out of date or does not cover these files, re-run the indexer",
+                        rows.len()
+                    )));
+                }
+                n => {
+                    let list: Vec<_> = found.iter().take(5).map(|(s, _)| s.as_str()).collect();
+                    return Err(Error::Edit(format!(
+                        "RENAME: matched rows belong to {n} different symbols; narrow the WHERE: {}",
+                        list.join(", ")
+                    )));
+                }
+            }
+        }
+    };
+    let docs: Vec<PathBuf> = match &local_doc {
+        Some(d) => vec![d.clone()],
+        None => index.documents_with(&symbol).cloned().collect(),
+    };
+    if docs.is_empty() {
+        return Err(Error::Edit(format!("RENAME: symbol '{symbol}' does not occur in the index")));
+    }
+    let mut b = Builder::default();
+    let mut old: Option<String> = None;
+    for rel in docs {
+        let path = opts.cwd.join(&rel);
+        let src = read(&path).map_err(|_| {
+            Error::Edit(format!("{}: in the index but not on disk; the index is out of date, re-run the indexer", rel.display()))
+        })?;
+        let doc = index.document(&rel).expect("listed by documents_with");
+        let occ: Vec<_> = doc.occurrences.iter().filter(|o| o.symbol == symbol).collect();
+        let resolved: Vec<_> = doc.resolve(&src).into_iter().filter(|o| o.symbol == symbol).collect();
+        if resolved.len() != occ.len() {
+            return Err(Error::Edit(format!("{}: the index is out of date (its positions do not fit the file); re-run the indexer", rel.display())));
+        }
+        for o in resolved {
+            let text = &src[o.start..o.end];
+            let expected = old.get_or_insert_with(|| text.to_owned());
+            if text != expected {
+                let line = src[..o.start].matches('\n').count() + 1;
+                return Err(Error::Edit(format!(
+                    "{}:{line}: index says '{expected}' is here but the file has '{text}'; the index is out of date, re-run the indexer",
+                    rel.display()
+                )));
+            }
+            b.add(&path, Some(&src), TextEdit { start: o.start, end: o.end, text: to.to_owned() });
+        }
+    }
+    b.build(registry, opts.cwd, Overlap::Reject)
+}
+
 /// Dry run of a write statement. `SELECT` is rejected: use `execute`.
 pub fn plan(statement: &Statement, registry: &Registry, opts: &Options) -> Result<Plan, Error> {
     match statement {
@@ -292,5 +368,6 @@ pub fn plan(statement: &Statement, registry: &Registry, opts: &Options) -> Resul
         Statement::Delete { target } => plan_delete(target, registry, opts),
         Statement::Insert { file, position, values } => plan_insert(file, position, values, registry, opts),
         Statement::Upsert { entity, file, values } => plan_upsert(entity, file, values, registry, opts),
+        Statement::Rename { target, to } => plan_rename(target, to, registry, opts),
     }
 }

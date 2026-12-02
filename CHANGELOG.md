@@ -19,6 +19,8 @@ First version.
 - Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.
 - Refused: edits that overlap, break syntax (parser and semantic early errors), go stale, or target paths outside the working directory, inside `.git/`, or without a language backend.
 
+- `RENAME <entity> ... TO '<new>'` / `RENAME SYMBOL '...' TO '...'` with `--scip index.scip`: semantic rename of one symbol across files; refuses on an out-of-date index. Rows get `extra.symbol` / `extra.definition`.
+
 ### Agents
 - `sqlang mcp`: `query` (read-only) and `mutate` tools; compact text output by default (`format: json` available); ~530 tokens of tool descriptions.
 - Token benchmark on random targets: `bench/bench_repo.py`.

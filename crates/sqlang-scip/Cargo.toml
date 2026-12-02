@@ -1,0 +1,13 @@
+[package]
+name = "sqlang-scip"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sqlang-core.workspace = true
+scip = "0.10"
+protobuf = "3"
+
+[dev-dependencies]
+sqlang-lang-js.workspace = true

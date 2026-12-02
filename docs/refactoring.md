@@ -94,6 +94,42 @@ UPSERT function INTO 'src/utils.ts' VALUES ('export function slug(s: string) {\n
 UPSERT type INTO 'src/types.ts' VALUES ('export interface User { id: string }')
 ```
 
+## RENAME: by meaning, not by name (SCIP)
+
+`UPDATE ... SET name` matches by **name**. It can rename an unrelated symbol that happens to share the name, and it misses uses that are not rows (a function passed as a value, a type in a signature). `RENAME` uses a semantic index instead and rewrites exactly the occurrences of **one symbol**.
+
+```bash
+rust-analyzer scip .                       # or another indexer, see below -> index.scip
+sqlang --scip index.scip "RENAME function AS f FROM 'src/util.rs' WHERE f.name = 'get_user' TO 'fetch_user'"
+sqlang --scip index.scip --write "RENAME ..."                  # apply
+sqlang --scip index.scip "RENAME SYMBOL 'rust-analyzer cargo demo 0.1.0 util/get_user().' TO 'fetch_user'"
+```
+
+Measured on a small Rust project where `util::get_user` and the method `Repo::get_user` share a name:
+
+| | `UPDATE ... SET name` | `RENAME` |
+|---|---|---|
+| `Repo::get_user` and `r.get_user()` (other symbol) | renamed (wrong) | untouched |
+| `let f = get_user;` (used as a value) | missed (build breaks) | renamed |
+| definition, `pub use`, call inside `assert_eq!` | renamed | renamed |
+
+How it works and when it refuses:
+
+- The query selects rows. Their `extra.symbol` values must be **exactly one** symbol, otherwise the error lists the candidates so you can narrow the `WHERE`.
+- Every occurrence of that symbol in every indexed file is rewritten. File-local symbols (`local N`) stay in their file.
+- **Stale index:** the text at every occurrence must equal the old name, and positions must fit the file. Otherwise nothing is written and the error says *the index is out of date*: re-run the indexer.
+- The usual checks still apply: write boundaries, re-parse, no overlaps, stale-file check on `--write`.
+
+With `--scip`, every query row whose name matches an occurrence also gets `extra.symbol` (the SCIP symbol string) and `extra.definition` (`true` for the definition), so you can search by meaning: `WHERE c.extra.symbol = '...'`.
+
+| Language | Indexer | Command |
+|---|---|---|
+| Rust | rust-analyzer | `rust-analyzer scip .` |
+| TS / JS | scip-typescript | `npx @sourcegraph/scip-typescript index` |
+| Python | scip-python | `scip-python index .` |
+| Go | scip-go | `scip-go` |
+| C# | scip-dotnet | `scip-dotnet index` |
+
 ## Safety
 
 Each step runs before anything is written:
@@ -105,7 +141,7 @@ Each step runs before anything is written:
 
 5. **Write boundaries.** File paths in INSERT / UPSERT must be relative and free of `..`. Every written path must resolve (symlinks included) inside the working directory, outside `.git/`, and to a file a language backend owns.
 
-Not checked: types and name resolution. A rename matches by name, so it can touch an unrelated symbol with the same name, and `x.extra.method = 'getUser'` matches every method with that name on any receiver. Review the diff, then run your type checker and tests.
+Not checked by UPDATE: types and name resolution (use RENAME with an index for that). A rename by UPDATE matches by name, so it can touch an unrelated symbol with the same name, and `x.extra.method = 'getUser'` matches every method with that name on any receiver. Review the diff, then run your type checker and tests.
 
 ## Refactoring recipes
 

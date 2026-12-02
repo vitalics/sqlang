@@ -32,6 +32,7 @@ Flags:
   --json                      JSON rows (field list applies)
   --compact                   token-lean text: table, or blocks when text is selected
   --stats                     print cache hits / misses to stderr
+  --scip <index.scip>         semantic index: extra.symbol on rows, RENAME ... TO
   --write                     apply UPDATE / DELETE / INSERT / UPSERT (default: dry run, prints a diff)
 Cache (like eslint --cache):
   --cache                     reuse rows of unchanged files
@@ -44,6 +45,7 @@ pub struct Flags {
     pub json: bool,
     pub compact: bool,
     pub stats: bool,
+    pub scip: Option<PathBuf>,
     pub write: bool,
     pub cache: bool,
     pub cache_location: Option<PathBuf>,
@@ -60,6 +62,7 @@ impl Flags {
                 "--json" => f.json = true,
                 "--compact" => f.compact = true,
                 "--stats" => f.stats = true,
+                "--scip" => f.scip = Some(it.next().ok_or("--scip needs a path to index.scip")?.into()),
                 "--write" => f.write = true,
                 "--cache" => f.cache = true,
                 "--cache-location" => {
@@ -103,9 +106,17 @@ fn main() -> ExitCode {
     };
     let cwd = std::env::current_dir().expect("cwd");
     let cache = flags.load_cache(&cwd);
+    let symbols = match flags.scip.as_ref().filter(|_| !is_mcp).map(|p| sqlang_scip::load(&cwd.join(p))) {
+        Some(Ok(ix)) => Some(ix),
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        None => None,
+    };
 
     if is_mcp {
-        return match mcp::serve(&registry(), cache.as_ref()) {
+        return match mcp::serve(&registry(), cache.as_ref(), flags.scip.as_ref().map(|p| cwd.join(p))) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("mcp: {e}");
@@ -129,10 +140,13 @@ fn main() -> ExitCode {
         }
     };
     if !matches!(statement, Statement::Select(_)) {
-        return mutate(&statement, &cwd, &flags);
+        return mutate(&statement, &cwd, &flags, symbols.as_ref());
     }
 
     let mut opts = Options::new(&cwd);
+    if let Some(ix) = &symbols {
+        opts = opts.symbols(ix);
+    }
     if let Some(c) = &cache {
         opts = opts.cache(c);
     }
@@ -204,8 +218,12 @@ fn main() -> ExitCode {
 }
 
 /// Write statements: print the diff; apply only with `--write`.
-fn mutate(statement: &Statement, cwd: &std::path::Path, flags: &Flags) -> ExitCode {
-    let plan = match sqlang_core::plan(statement, &registry(), &Options::new(cwd)) {
+fn mutate(statement: &Statement, cwd: &std::path::Path, flags: &Flags, symbols: Option<&sqlang_core::SymbolIndex>) -> ExitCode {
+    let mut opts = Options::new(cwd);
+    if let Some(ix) = symbols {
+        opts = opts.symbols(ix);
+    }
+    let plan = match sqlang_core::plan(statement, &registry(), &opts) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");

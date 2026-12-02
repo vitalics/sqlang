@@ -46,6 +46,7 @@ $B --compact "SELECT call AS c (path, line, args) FROM 'crates/**/src/*.rs' WHER
   - with `names_in_source()`, every name (except `<...>` and `*`) occurs in the source;
   - `SET name` on a member call keeps the receiver;
   - imports: `name` = what is imported, `extra.local` = alias.
+- SCIP tests: build the index in the test with `scip::types` + `protobuf::Message::write_to_bytes` (see `crates/sqlang-scip/tests/rename.rs`); do not require an external indexer.
 - Write statements are tested as **dry runs** through `sqlang_core::plan`. Only call `apply()` inside a temp dir.
 - No network, no sleeps, no dependence on test order or wall-clock time.
 
@@ -55,6 +56,7 @@ $B --compact "SELECT call AS c (path, line, args) FROM 'crates/**/src/*.rs' WHER
 |---|---|
 | `crates/sqlang-core` | Query parser (`query.rs`), evaluator, JOIN, write planner (`mutate.rs`, `edit.rs`), cache, `Language` trait |
 | `crates/sqlang-lang-{js,py,rust,go,csharp,docker}` | Backends: AST → `CodeNode` rows |
+| `crates/sqlang-scip` | SCIP index loader (`RENAME`, `extra.symbol`); core side in `sqlang-core/src/symbols.rs` |
 | `crates/sqlang-cli` | `sqlang` binary: CLI (`main.rs`), MCP server (`mcp.rs`), compact output (`compact.rs`) |
 | `docs/` | User docs. `docs/kinds.md` lists every kind and `extra` field per language |
 | `bench/` | Token benchmarks |
