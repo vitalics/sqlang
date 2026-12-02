@@ -24,7 +24,7 @@ sqlang "UPDATE * AS x FROM 'src/**/*.ts' SET x.name = 'fetchUser'
 
 ## Why: context tokens per task
 
-Agents today locate code with grep, then read a window around the hit. Measured against that on 4 repos (19–5 105 JS/TS files) with random targets, MCP compact output:
+Agents today locate code with grep, then read a window around the hit. Measured against that on 4 JS/TS repos (19–5 105 files) with random targets, MCP compact output:
 
 | Task | vs grep + Read 50-line windows | vs ideal grep + Read of exactly the block | Tool calls |
 |---|---:|---:|---|
@@ -33,7 +33,7 @@ Agents today locate code with grep, then read a window around the hit. Measured 
 | Where is X called | — | 0.65–1.95× | 1 vs 1 |
 | List tests in a file | — | 0.71–1.76× | 1 vs 1 |
 
-SQL-lang saves the most when the answer is a block of code. For flat lists of lines, grep output is already small. There, SQL-lang's value is precision (no matches in comments, strings or imports; multi-line calls are found) and questions grep cannot ask (JOIN, refactoring). Tool descriptions cost ~530 tokens once per session. Method and caveats: [docs/benchmark.md](docs/benchmark.md).
+SQL-lang saves the most when the answer is a block of code. On JS/TS, for flat lists of lines grep output is already small; on Rust, Go, Python and C# SQL-lang wins those too, **1.7–2.1× fewer tokens in total** against the ideal grep agent (6 repos, see [benchmark](docs/benchmark.md#other-languages-bench_repopy---lang-rustgopycs)). Beyond tokens: no matches in comments, strings or imports, multi-line calls are found, and JOIN / refactoring answer questions grep cannot ask. Tool descriptions cost ~560 tokens once per session.
 
 ## Install
 

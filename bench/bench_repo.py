@@ -20,6 +20,7 @@ ap.add_argument("repo"); ap.add_argument("bin")
 ap.add_argument("--samples", type=int, default=5)
 ap.add_argument("--seed", type=int, default=42)
 ap.add_argument("--json")
+ap.add_argument("--lang", default="js", choices=["js", "py", "rust", "go", "cs"], help="language of the repo")
 ap.add_argument("--format", default="compact", choices=["compact", "json"], help="MCP response format")
 a = ap.parse_args()
 ROOT, BIN = os.path.abspath(a.repo), os.path.abspath(a.bin)
@@ -27,7 +28,18 @@ FORMAT = a.format
 enc = tiktoken.get_encoding("cl100k_base")
 tok = lambda s: len(enc.encode(s, disallowed_special=()))
 rng = random.Random(a.seed)
-EXT = ["*.ts", "*.tsx", "*.js", "*.jsx", "*.mts", "*.cts", "*.mjs", "*.cjs"]
+# Per language: file globs; how tests look; grep pattern an agent would use to
+# list the tests of a file (the oracle for task 4).
+LANGS = {
+    "js": {"ext": ["*.ts", "*.tsx", "*.js", "*.jsx", "*.mts", "*.cts", "*.mjs", "*.cjs"],
+           "test_list_grep": r"^\s*(test|it|describe)(\.\w+)?\("},
+    "py": {"ext": ["*.py"], "test_list_grep": r"^\s*(async\s+)?def test"},
+    # Rust / C#: the attribute line, plus the next line (-A1) for the name.
+    "rust": {"ext": ["*.rs"], "test_list_grep": r"#\[(tokio::)?test", "after": 1},
+    "go": {"ext": ["*.go"], "test_list_grep": r"^func (Test|Benchmark|Fuzz)"},
+    "cs": {"ext": ["*.cs"], "test_list_grep": r"\[(Fact|Theory|Test|TestCase|TestMethod)\b", "after": 1},
+}
+EXT = LANGS[a.lang]["ext"]
 GLOBS = ", ".join(f"'{e}'" for e in EXT)
 
 
@@ -132,16 +144,22 @@ def record(task, typ, orc, sq, ms):
     results.setdefault(task, []).append((typ, orc, sq))
     latency.append(ms)
 
-# 1. Show a test by name
-tests = [r for r in sql_json(f"SELECT call AS c (args, path, line, endLine) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it') AND c.args[0] LIKE '%'")
-         if isinstance(r["args"][0], str) and "\n" not in r["args"][0] and len(r["args"][0]) > 8]
+# 1. Show a test by name. JS tests are calls (`test('name', fn)`); in the other
+# languages they are functions marked extra.test by the backend.
+if a.lang == "js":
+    tests = [dict(r, key=r["args"][0]) for r in sql_json(f"SELECT call AS c (args, path, line, endLine) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it') AND c.args[0] LIKE '%'")
+             if isinstance(r["args"][0], str) and "\n" not in r["args"][0] and len(r["args"][0]) > 8]
+    test_query = lambda k: f"SELECT call AS c (path, line, text) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it') AND c.args[0] = '{esc(k)}' LIMIT 1"
+else:
+    tests = [dict(r, key=r["name"]) for r in sql_json(f"SELECT function AS f (name, path, line, endLine) FROM {GLOBS} WHERE f.extra.test")]
+    test_query = lambda k: f"SELECT function AS f (path, line, text) FROM {GLOBS} WHERE f.extra.test AND f.name = '{esc(k)}' LIMIT 1"
 for t in sample(tests, a.samples):
-    name = t["args"][0]
-    g = grep_cost(name)
-    sq, ms = mcp.query(f"SELECT call AS c (path, line, text) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it') AND c.args[0] = '{esc(name)}' LIMIT 1")
+    name = t["key"]
+    g = grep_cost(name, word=a.lang != "js")
+    sq, ms = mcp.query(test_query(name))
     record("1. Show a test by name", g + read_cost(t["path"]), g + read_cost(t["path"], t["line"] - 5, t["endLine"] + 5), sq, ms)
     record_real("1. Show a test by name", grep_window(t["path"], t["line"], t["endLine"], g),
-                grep_context(name, t["path"], t["line"], t["endLine"]), sq)
+                grep_context(name, t["path"], t["line"], t["endLine"], word=a.lang != "js"), sq)
 
 # 2. Show a function definition (unique names only, so "the" definition exists)
 fns = sql_json(f"SELECT function AS f (name, path, line, endLine) FROM {GLOBS} WHERE f.name != '<anonymous>'")
@@ -156,24 +174,33 @@ for f in sample(fns, a.samples):
     record_real("2. Show a function definition", grep_window(f["path"], f["line"], f["endLine"], g),
                 grep_context(f["name"], f["path"], f["line"], f["endLine"], word=True), sq)
 
-# 3. Find all call sites of a function with 2+ calls (locations only: grep output is the answer)
-calls = sql_json(f"SELECT call AS c (name) FROM {GLOBS} WHERE c.name LIKE '%'")
+# 3. Find all call sites of a function with 2+ calls (locations only: grep output
+# is the answer). A call counts by its last callee segment (extra.method) so
+# `self.load()` / `obj.Load()` count for `load` / `Load` in every language.
+calls = sql_json(f"SELECT call AS c (name, extra.method) FROM {GLOBS} WHERE c.name LIKE '%'")
 cc = {}
 for c in calls:
-    cc[c["name"]] = cc.get(c["name"], 0) + 1
+    key = (c.get("extra") or {}).get("method") or c["name"]
+    cc[key] = cc.get(key, 0) + 1
 names = {f["name"] for f in fns}
 callees = [n for n, k in cc.items() if k >= 2 and n in names]
 for n in sample(sorted(callees), a.samples):
     g = grep_cost(n + "(")
-    sq, ms = mcp.query(f"SELECT call AS c (path, line, column) FROM {GLOBS} WHERE c.name = '{esc(n)}'")
+    sq, ms = mcp.query(f"SELECT call AS c (path, line, column) FROM {GLOBS} WHERE c.name = '{esc(n)}' OR c.extra.method = '{esc(n)}'")
     record("3. Find all call sites", g, g, sq, ms)
 
-# 4. List tests in a file (names + lines); grep of test( lines is the oracle
+# 4. List tests in a file (names + lines); a grep of test lines is the oracle.
 spec_files = sorted({t["path"] for t in tests})
+pattern = LANGS[a.lang]["test_list_grep"]
 for p in sample(spec_files, a.samples):
-    g = sh(["grep", "-nE", r"^\s*(test|it|describe)(\.\w+)?\(", p])
-    oracle = tok(json.dumps({"pattern": "^\\s*(test|it|describe)\\(", "path": p})) + tok(g)
-    sq, ms = mcp.query(f"SELECT call AS c (name, args, line) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it' OR c.name = 'describe') AND c.path = '{esc(p)}'")
+    after = LANGS[a.lang].get("after", 0)
+    g = sh(["grep", "-nE", pattern] + ([f"-A{after}"] if after else []) + [p])
+    oracle = tok(json.dumps({"pattern": pattern, "path": p} | ({"-A": after} if after else {}))) + tok(g)
+    if a.lang == "js":
+        q = f"SELECT call AS c (name, args, line) FROM {GLOBS} WHERE (c.name = 'test' OR c.name = 'it' OR c.name = 'describe') AND c.path = '{esc(p)}'"
+    else:
+        q = f"SELECT function AS f (name, line) FROM {GLOBS} WHERE f.extra.test AND f.path = '{esc(p)}'"
+    sq, ms = mcp.query(q)
     record("4. List tests in a file", read_cost(p), oracle, sq, ms)
 
 mcp.p.stdin.close()

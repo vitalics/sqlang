@@ -62,6 +62,26 @@ on this sample (7 708 tokens).
 python3 bench/bench_repo.py <repo> target/release/sqlang [--samples 5] [--seed 42] [--json out.json]
 ```
 
+## Other languages (`bench_repo.py --lang rust|go|py|cs`)
+
+Same method on 6 repos in 4 languages. Tests are functions marked `extra.test` (`#[test]`, `TestX`, `def test_*`, `[Fact]`); the task-4 grep oracle is the test attribute plus the next line (`grep -A1`). Ratios are against the **ideal** grep agent (reads exactly the block), median over 5 random targets; >1 = SQL-lang cheaper.
+
+| Language | Repo | Files | Show test | Show function | Call sites | Tests in file | **Total** | + tool descriptions | Median latency |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Rust | sql-lang (this repo) | 62 | 1.99× | 2.00× | 2.10× | 1.40× | **1.90×** | 1.65× | 19 ms |
+| Rust | private service | 175 | 1.71× | 2.06× | 1.58× | 1.47× | **2.10×** | 1.80× | 217 ms |
+| Go | private service | 130 | 1.68× | 2.59× | 1.67× | 1.32× | **1.74×** | 1.55× | 22 ms |
+| Python | private automation repo | 181 | 2.18× | 2.13× | 1.56× | 1.36× | **1.86×** | 1.57× | 42 ms |
+| C# | private server | 845 | 1.63× | 3.20× | 2.23× | 1.46× | **1.98×** | 1.77× | 116 ms |
+| C# | private server | 4,448 | 1.84× | 2.53× | 1.54× | 1.29× | **1.77×** | 1.53× | 710 ms |
+
+- **SQL-lang wins every task in every language here,** including the two list tasks it loses on JS/TS. Two reasons: grep for a short Rust / Go / C# identifier also hits signatures, comments and other uses, and test lists need the attribute line plus the name line, while SQL-lang returns one compact row per test.
+- **Latency is the weak spot for C#.** tree-sitter is slower than oxc: 4 448 C# files take ~670 ms per query, against ~140 ms for 5 105 JS/TS files. A persistent index would fix it.
+
+```bash
+python3 bench/bench_repo.py <repo> target/release/sqlang --lang rust   # or go, py, cs; default js
+```
+
 ## Hand-picked vite benchmark (`bench/bench.py`)
 
 The first, smaller benchmark. Kept for history. Its targets were chosen by hand, including a 2000-line file that favors SQL-lang.
