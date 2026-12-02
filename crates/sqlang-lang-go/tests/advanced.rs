@@ -121,6 +121,33 @@ fn grouped_imports_and_blank_import_have_safe_edit_spans() {
 }
 
 #[test]
+fn literal_arguments_and_implicit_import_binding() {
+    let source = "package demo\nimport \"example.org/service\"\nfunc Run() { service.Call(true, false, nil, 1_000, 2.5, `raw`) }\n";
+    Go.check(Path::new("demo.go"), source).unwrap();
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    let imported = row(&rows, "import", "service");
+    assert_eq!(imported.extra.get("local"), None);
+    assert!(imported.name_span.is_none());
+    let call = row(&rows, "call", "service.Call");
+    assert_eq!(
+        call.args,
+        [
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Null,
+            Value::Num(1000.0),
+            Value::Num(2.5),
+            Value::from("raw"),
+        ]
+    );
+    let (a, b) = call.name_span.unwrap();
+    assert_eq!(&source[a..b], "Call");
+    let spans = Go.extract_spans(Path::new("demo.go"), source).unwrap();
+    assert!(spans.iter().all(|r| r.text.is_empty()));
+    assert_eq!(spans.len(), rows.len());
+}
+
+#[test]
 fn defined_types_short_bindings_and_literal_arguments() {
     let source = "package demo\ntype UserID string\nfunc Run() {\n first, second := 1, 2\n sink(true, false, nil, 1_000, 1.5, `raw`)\n _ = first\n _ = second\n}\n";
     Go.check(Path::new("demo.go"), source).unwrap();
