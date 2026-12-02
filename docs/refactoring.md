@@ -30,6 +30,7 @@ UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr
 - Renaming a call replaces the whole callee text: `SET c.name = 'api.get'` on `get(x)` gives `api.get(x)`.
 - An arrow function's name is its variable: `UPDATE arrow ... SET f.name = 'double'` renames `const twice = ...`.
 - Anonymous nodes and string-named modules have no name to set. That is an error, not a skip.
+- Import and export specifiers are renameable: `import { getUser as gu }` renames the imported name and keeps the local alias `gu`.
 
 ### DELETE
 
@@ -101,14 +102,16 @@ Each step runs before anything is written:
 3. **Stale check.** `--write` compares each file with the content the plan was built from. If it changed in the meantime (an editor, another agent), nothing is written.
 4. **Atomic writes.** Each file is written to a temp file, then renamed.
 
-Not checked: types, imports, and other files. Renaming a function does not rename its imports or re-exports in other files; use a second UPDATE or JOIN for those. Run your type checker and tests after applying.
+5. **Write boundaries.** File paths in INSERT / UPSERT must be relative and free of `..`. Every written path must resolve (symlinks included) inside the working directory, outside `.git/`, and to a file a language backend owns.
+
+Not checked: types and name resolution. A rename matches by name, so it can touch an unrelated symbol with the same name, and it misses member calls (`api.getUser()` has the callee `api.getUser`). Review the diff, then run your type checker and tests.
 
 ## Refactoring recipes
 
 ```sql
--- Rename a function and all its call sites
-UPDATE function AS f FROM 'src/**/*.ts' SET f.name = 'fetchUser' WHERE f.name = 'getUser'
-UPDATE call AS c FROM 'src/**/*.ts' SET c.name = 'fetchUser' WHERE c.name = 'getUser'
+-- Rename a function, its calls, imports and re-exports in one statement
+UPDATE * AS x FROM 'src/**/*.ts' SET x.name = 'fetchUser'
+  WHERE x.name = 'getUser' AND x.kind IN ('function', 'call', 'import', 'export')
 
 -- Find dead code first (read-only), then delete it
 SELECT function AS f (name, path, line) FROM 'src/**/*.ts'

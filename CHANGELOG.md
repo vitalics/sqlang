@@ -1,0 +1,25 @@
+# Changelog
+
+## 0.1.0 — unreleased
+
+First version.
+
+### Queries
+- `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python (tree-sitter) and Dockerfiles.
+- Portable categories (`call`, `function`, `type`, `variable`, `module`, `import`) and language kinds (`class`, `interface`, `method`, `arrow`, `import`, `export`, ...).
+- Fields: positions (`path:line:col`), `args` (callbacks as `<fn>`), `generics`, `extra.*`, file `meta.*`; field lists with index segments (`args[0]`).
+- Operators: comparisons, `LIKE` / `NOT LIKE`, `IN` / `NOT IN`, `IS [NOT] NULL`, `AND` / `OR` / `NOT`.
+- `INNER` / `LEFT` / `RIGHT` / `FULL OUTER JOIN` with hash joins for equality `ON`.
+
+### Refactoring
+- `UPDATE ... SET name | text`, `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
+- Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.
+- Refused: edits that overlap, break syntax (parser and semantic early errors), go stale, or target paths outside the working directory, inside `.git/`, or without a language backend.
+
+### Agents
+- `sqlang mcp`: `query` (read-only) and `mutate` tools; compact text output by default (`format: json` available); ~530 tokens of tool descriptions.
+- Token benchmark on random targets: `bench/bench_repo.py`.
+
+### Performance
+- Parallel parsing (rayon); `LIMIT` stops early; files that cannot match `WHERE x.name = ...` are not parsed.
+- Opt-in `--cache` (eslint-style, `metadata` / `content` strategies).

@@ -29,6 +29,16 @@ fn flat_calls(count: usize) -> String {
     source
 }
 
+fn flat_imports(count: usize) -> String {
+    let mut source = String::with_capacity(count * 50);
+    for i in 0..count {
+        source.push_str(&format!(
+            "import {{ item{i} as local{i} }} from './lib{i}';\n"
+        ));
+    }
+    source
+}
+
 fn measure(mut operation: impl FnMut() -> usize) -> f64 {
     black_box(operation()); // warm up parser and filesystem
     let mut repeats = 1;
@@ -98,6 +108,12 @@ fn main() {
             &[500, 1000, 2000, 4000][..],
             flat_calls as fn(usize) -> String,
             "SELECT call AS c FROM '*.ts' WHERE c.name = 'missing' LIMIT 1",
+        ),
+        (
+            "flat imports",
+            &[500, 1000, 2000, 4000][..],
+            flat_imports as fn(usize) -> String,
+            "SELECT import AS i FROM '*.ts' WHERE i.name = 'missing' LIMIT 1",
         ),
     ] {
         let mut extraction = Vec::new();

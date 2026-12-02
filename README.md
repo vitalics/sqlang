@@ -1,70 +1,87 @@
 # SQL-lang
 
-Query source code with SQL. Built for AI agents working in large codebases: one query returns exactly the code block you need, with `path:line:column`, and nothing else.
+Query and refactor source code with SQL. Built for AI agents working in large codebases: one query returns exactly the code you need, with `path:line:column`, and write statements change code with a reviewable diff.
 
 ```bash
-sqlang "SELECT call AS c (path, line, text) FROM '*.test.ts' WHERE c.name = 'test' AND c.args[0] = 'simple test' LIMIT 1"
+sqlang --compact "SELECT function AS f (path, line, text) FROM '*.ts' WHERE f.name = 'getUser'"
 ```
 
 ```
-// js/source.test.ts:2:1-2:58 [call] test
-test('simple test', (arg) => {expect(arg).toBeDefined()})
+1 rows
+
+src/api.ts:12
+export function getUser(id: string) {
+  return http.get(id);
+}
+```
+
+```bash
+# rename a function, its calls, imports and re-exports: dry run first, then --write
+sqlang "UPDATE * AS x FROM 'src/**/*.ts' SET x.name = 'fetchUser'
+        WHERE x.name = 'getUser' AND x.kind IN ('function', 'call', 'import', 'export')"
 ```
 
 ## Why: context tokens per task
 
-Measured on [vite](https://github.com/vitejs/vite) (615 `.ts` files). "grep + Read" is what an agent typically does: grep to locate, then read the file.
+Agents today locate code with grep, then read a window around the hit. Measured against that on 4 repos (19–5 105 JS/TS files) with random targets, MCP compact output:
 
-| Task | grep + Read file | grep + Read 60 lines | SQL-lang (MCP) |
-|---|---:|---:|---:|
-| Show a test by name | 1 907 | 299 | **229** |
-| Show a function definition | 22 970 | 653 | **149** |
-| Find all call sites | 4 214 | 4 214 | **3 767** |
-| List tests in a file | 1 871 | **153** | 293 |
-| **Total** | 30 962 | 5 319 | **4 438** |
+| Task | vs grep + Read 50-line windows | vs ideal grep + Read of exactly the block | Tool calls |
+|---|---:|---:|---|
+| Show a function | **2.8–6.3×** fewer tokens | 2.2–5.0× | 1 instead of 2 |
+| Show a test | **2.1–7.2×** fewer | 1.5–5.8× | 1 instead of 2–2.4 |
+| Where is X called | — | 0.65–1.95× | 1 vs 1 |
+| List tests in a file | — | 0.71–1.76× | 1 vs 1 |
 
-SQL-lang also needs one call per task instead of two, and returns no grep false positives. Method, caveats and how to reproduce: [docs/benchmark.md](docs/benchmark.md).
+SQL-lang saves the most when the answer is a block of code. For flat lists of lines, grep output is already small. There, SQL-lang's value is precision (no matches in comments, strings or imports; multi-line calls are found) and questions grep cannot ask (JOIN, refactoring). Tool descriptions cost ~530 tokens once per session. Method and caveats: [docs/benchmark.md](docs/benchmark.md).
 
 ## Install
 
 ```bash
 cargo install --path crates/sqlang-cli
-claude mcp add sqlang -- sqlang mcp     # optional: MCP server for Claude Code
+claude mcp add sqlang -- sqlang mcp     # MCP server: tools `query` (read-only) and `mutate`
 ```
 
 ## Syntax at a glance
 
 ```
-SELECT <entity> [AS alias] [(field, ...)] FROM '<glob>'[, ...] [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+SELECT <entity> [AS a] [(field, ...)] FROM '<glob>'[, ...]
+  [[INNER | LEFT | RIGHT | FULL] JOIN <entity> AS b [IN '<glob>'] ON <expr>]
+  [WHERE <expr>] [ORDER BY <expr> [ASC|DESC]] [LIMIT n]
+
+UPDATE <entity> AS a FROM '<glob>' SET a.name | a.text = '<value>' [WHERE ...] [LIMIT n]
+DELETE <entity> AS a FROM '<glob>' [WHERE ...]
+INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT ...) | AFTER (SELECT ...)] VALUES ('<code>', ...)
+UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
 ```
 
-- **Entities:** portable categories `call`, `function`, `type`, `variable`, `module`, or a language kind such as `class`, `interface`, `method`, `struct` ([kinds](docs/kinds.md))
-- **Fields:** `kind`, `category`, `lang`, `name`, `args`, `generics`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*` (size, created, modified, mode, rights)
-- **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `AND` `OR` `NOT`, plus JS forms `===` `&&` `||` `!`
-- **Field list** `(name, path, line)` picks what comes back. The default is everything except `meta`.
+- **Entities:** categories `call`, `function`, `type`, `variable`, `module`, `import`, or a language kind (`class`, `interface`, `method`, `arrow`, `export`, ...). See [kinds](docs/kinds.md).
+- **Fields:** `kind`, `category`, `lang`, `name`, `args`, `generics`, `text`, `path`, `line`, `column`, `endLine`, `endColumn`, `extra.*`, `meta.*`. A field list such as `(path, line, args[0])` picks what comes back; the default is everything except `meta`.
+- **Operators:** `=` `!=` `<` `>` `<=` `>=` `LIKE` `NOT LIKE` `IN (...)` `NOT IN (...)` `IS [NOT] NULL` `AND` `OR` `NOT`, plus the JS forms `===` `&&` `||` `!`.
+- **Writes are dry runs** that print a diff; `--write` (CLI) or `apply: true` (MCP) applies them. Edits that would break syntax, overlap, or touch anything outside the working directory, `.git/` or non-source files are refused. See [refactoring](docs/refactoring.md).
 
 ## Languages
 
-The default CLI build supports JS/TS, Python (`.py`, `.pyi`), and Dockerfiles
-(`Dockerfile`, `Containerfile`, their named variants, and `.dockerfile`).
+| Language | Files | Queries | Writes |
+|---|---|---|---|
+| JS / TS | `.js .mjs .cjs .jsx .ts .mts .cts .tsx` | yes | yes |
+| Python | `.py .pyi` | yes | yes |
+| Dockerfile | `Dockerfile`, `Containerfile`, variants, `.dockerfile` | `stage`, `variable`, `instruction` | no |
 
 ```bash
 sqlang "SELECT function AS f (path, line, text) FROM '*.py' WHERE f.name = 'main'"
 sqlang "SELECT stage AS s (path, name) FROM 'Dockerfile*'"
 ```
 
-Dockerfile queries return `stage` (FROM), `variable` (ARG/ENV), and
-`instruction` (other directives). Dockerfile write statements are disabled.
-
 ## Documentation
 
 | | |
 |---|---|
-| [Syntax](docs/syntax.md) | Grammar, operators, globs, errors |
+| [Syntax](docs/syntax.md) | Grammar, operators, JOIN, globs, errors |
+| [Refactoring](docs/refactoring.md) | UPDATE / DELETE / INSERT / UPSERT, safety checks, recipes |
 | [Kinds](docs/kinds.md) | Categories vs language kinds, cross-language naming, generics |
 | [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
+| [MCP](docs/mcp.md) | Agent setup, `query` and `mutate`, compact output |
 | [Cache](docs/cache.md) | `--cache` like eslint, when it helps (measured) |
-| [MCP](docs/mcp.md) | Agent setup, the `query` tool, writing cheap queries |
 | [Languages](docs/languages.md) | Architecture, adding a language backend |
 | [Benchmark](docs/benchmark.md) | Token measurements and reproduction |
 | [Comparison](docs/comparison.md) | vs CodeQL, ast-grep, Semgrep, grep, LSP |
@@ -74,14 +91,18 @@ Dockerfile queries return `stage` (FROM), `variable` (ARG/ENV), and
 ```bash
 cargo test                    # unit + end-to-end + MCP tests
 cargo clippy --all-targets
-cargo bench -p sqlang-lang-js --bench traversal  # runtime scaling
-./bench/run.sh                # token benchmark (needs: pip install tiktoken)
+cargo bench -p sqlang-lang-js --bench traversal       # runtime scaling
+python3 bench/bench_repo.py <repo> target/release/sqlang  # token benchmark (pip install tiktoken)
 ```
 
 | Crate | Role |
 |---|---|
-| `crates/sqlang-core` | Query engine, `Language` trait. No parser dependency |
+| `crates/sqlang-core` | Query engine, JOIN, write planner, `Language` trait. No parser dependency |
 | `crates/sqlang-lang-js` | JS / TS backend ([oxc](https://oxc.rs)) |
 | `crates/sqlang-lang-py` | Python backend (tree-sitter) |
 | `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |
+
+## License
+
+MIT, see [LICENSE](LICENSE). Changes: [CHANGELOG.md](CHANGELOG.md).

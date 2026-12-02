@@ -58,6 +58,10 @@ JS / TS backend:
 | `extra.implements` | `class` | List: `["Repo<T>", "Iterable<T>"]` |
 | `extra.abstract` | `class` | `abstract class` |
 | `extra.const` | `enum` | `const enum` |
+| `extra.source` | `import`, `export` | Module specifier: `'./api'` (`export` only with `from`) |
+| `extra.local` | `import` | Local binding name (`gu` in `import { getUser as gu }`) |
+| `extra.default` / `extra.namespace` | `import` | `import X from` / `import * as X from` |
+| `extra.exported` | `export` | Exported name (`b` in `export { a as b }`) |
 
 Empty `extra` is omitted from output.
 
@@ -83,6 +87,6 @@ SELECT call AS c (name, path, line, meta.modified) FROM '*.ts'
 - The alias prefix is optional: `(c.name)` = `(name)`.
 - `WHERE` and `ORDER BY` can use any field, selected or not.
 - An unknown top-level field is a parse error. An unknown key under `meta` / `extra` is `null`.
-- Indexes are not supported in the list yet: use `(args)`, not `(args[0])`.
+- Index segments select one element: `(args[0])` returns `args.0` in compact output and `{"args": {"0": ...}}` in JSON.
 
 The CLI text output (without `--json`) always prints the location header and `text`; selection applies to `--json` and MCP.

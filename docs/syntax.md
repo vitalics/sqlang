@@ -49,7 +49,8 @@ Literals: `'str'`, `42`, `1.5`, `TRUE`, `FALSE`, `NULL`.
 | `=` `==` `===` | Equal (strict: `1 = '1'` is false) |
 | `!=` `!==` | Not equal |
 | `<` `>` `<=` `>=` | Numbers or strings (strings compare lexicographically, so ISO dates work) |
-| `LIKE` | SQL pattern: `%` any run, `_` one char. Case-sensitive. |
+| `LIKE` `NOT LIKE` | SQL pattern: `%` any run, `_` one char. Case-sensitive. |
+| `IN (a, b, ...)` `NOT IN (...)` | Equal to any / none of the values: `c.kind IN ('call', 'import')` |
 | `AND` `&&` | Logical and |
 | `OR` `\|\|` | Logical or |
 | `NOT` | SQL not: wraps the whole comparison, `NOT a = b` is `NOT (a = b)` |
@@ -97,7 +98,7 @@ SELECT arrow AS f (name, path, line) FROM '*.ts' WHERE f.extra.async
 SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 10000 ORDER BY f.meta.size DESC
 ```
 
-Not supported yet: arithmetic (`+`, `-`), `IN (...)` lists, `GROUP BY` / `COUNT`, subqueries outside INSERT anchors.
+Not supported yet: arithmetic (`+`, `-`), `GROUP BY` / `COUNT`, subqueries outside INSERT anchors.
 
 ## JOIN
 

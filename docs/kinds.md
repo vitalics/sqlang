@@ -31,6 +31,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 | `type` | Type definitions: class, struct, interface, trait, enum, union, record, type alias |
 | `variable` | Bindings: variables, constants, statics |
 | `module` | Scopes that group code: module, namespace, package, `impl` block |
+| `import` | Links between files: one row per imported binding or export specifier |
 
 ## Kinds by language
 
@@ -64,6 +65,8 @@ and `instruction` (call) kinds.
 | `module` | module | `declare module 'x'` | `mod` | | | | module file |
 | `namespace` | module | `namespace` | | | `namespace` | | |
 | `package` | module | | | `package` | | `package` | |
+| `import` | import | `import { a } from 'x'` (per binding) | `use a::b` | `import "x"` | `using X` | `import x.Y` | `import x`, `from x import y` |
+| `export` | import | `export { a } [from 'x']` | `pub use` | | | | |
 | `impl` | module | | `impl` | | | | |
 
 Conventions:
