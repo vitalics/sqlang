@@ -1,0 +1,115 @@
+use std::path::Path;
+
+use sqlang_core::{Language, Value};
+use sqlang_lang_go::Go;
+
+fn row<'a>(rows: &'a [sqlang_core::CodeNode], kind: &str, name: &str) -> &'a sqlang_core::CodeNode {
+    rows.iter()
+        .find(|r| r.kind == kind && r.name == name)
+        .unwrap_or_else(|| panic!("missing {kind} {name}"))
+}
+
+#[test]
+fn generic_types_methods_and_grouped_declarations() {
+    let source = r#"package demo
+import (
+    "context"
+    log "example.org/logging"
+)
+type Box[T any] struct { Value T }
+type Reader[T any] interface { Read(context.Context) T }
+var first, second = 1, 2
+const limit = 10
+func (b *Box[T]) Get(ctx context.Context) T { return b.Value }
+"#;
+    Go.check(Path::new("demo.go"), source).unwrap();
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    assert!(!row(&rows, "struct", "Box").generics.is_empty());
+    assert!(!row(&rows, "interface", "Reader").generics.is_empty());
+    assert!(row(&rows, "method", "Get").extra.contains_key("receiver"));
+    assert!(row(&rows, "variable", "first").stmt_span.is_none());
+    assert!(row(&rows, "variable", "second").stmt_span.is_none());
+    assert!(row(&rows, "constant", "limit").stmt_span.is_some());
+    assert_eq!(
+        row(&rows, "import", "log").extra.get("path"),
+        Some(&Value::from("example.org/logging"))
+    );
+}
+
+#[test]
+fn nested_calls_callback_defer_and_goroutine_are_distinct() {
+    let source = r#"package demo
+func Run() {
+    defer logger.Close()
+    go worker.Start(1)
+    apply(func(n int) int { return add(n, 1) }, 2)
+    result := outer(inner(3))
+    _ = result
+}
+"#;
+    Go.check(Path::new("demo.go"), source).unwrap();
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    for name in [
+        "logger.Close",
+        "worker.Start",
+        "apply",
+        "add",
+        "outer",
+        "inner",
+    ] {
+        row(&rows, "call", name);
+    }
+    assert_eq!(row(&rows, "call", "apply").args[0], Value::from("<fn>"));
+    assert!(rows.iter().any(|r| r.kind == "lambda"));
+    let inner = row(&rows, "call", "inner");
+    assert_eq!(&source[inner.start..inner.end], "inner(3)");
+}
+
+#[test]
+fn comments_and_strings_do_not_create_call_rows() {
+    let source = "package demo\nfunc Run() {\n // Ghost()\n _ = \"Phantom()\"\n Real()\n}\n";
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "call")
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(calls, ["Real"]);
+}
+
+#[test]
+fn generic_call_and_multiline_arguments_preserve_type_args_and_positions() {
+    let source = r#"package demo
+func Map[T any](item T, fn func(T) T) T { return fn(item) }
+func Run() {
+    result := Map[int](
+        3,
+        func(n int) int { return n + 1 },
+    )
+    _ = result
+}"#;
+    Go.check(Path::new("demo.go"), source).unwrap();
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    let definition = row(&rows, "function", "Map");
+    assert!(!definition.generics.is_empty());
+    let call = row(&rows, "call", "Map[int]");
+    assert!(call.text.contains("func(n int) int"));
+    assert_eq!(call.args.len(), 2);
+    assert_eq!(call.args[0], Value::Num(3.0));
+    assert_eq!(call.args[1], Value::from("<fn>"));
+    assert_eq!(call.line, 4);
+    assert!(call.end_line > call.line);
+}
+
+#[test]
+fn grouped_imports_and_blank_import_have_safe_edit_spans() {
+    let source = "package demo\nimport (\n \"fmt\"\n _ \"example.org/driver\"\n)\nimport alias \"example.org/service\"\n";
+    let rows = Go.extract(Path::new("demo.go"), source).unwrap();
+    assert!(row(&rows, "import", "fmt").stmt_span.is_none());
+    assert!(row(&rows, "import", "_").stmt_span.is_none());
+    let aliased = row(&rows, "import", "alias");
+    let (start, end) = aliased.stmt_span.unwrap();
+    assert_eq!(&source[start..end], "import alias \"example.org/service\"");
+    assert!(aliased.name_span.is_some());
+    assert!(row(&rows, "import", "fmt").name_span.is_none());
+}
