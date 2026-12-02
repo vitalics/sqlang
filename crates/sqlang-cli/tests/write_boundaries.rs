@@ -147,6 +147,21 @@ fn symlinked_parent_and_target_are_rejected() {
 
 #[cfg(unix)]
 #[test]
+fn update_does_not_follow_source_symlink_outside_project() {
+    use std::os::unix::fs::symlink;
+
+    let s = Sandbox::new();
+    let existing = s.outside.join("outside.ts");
+    std::fs::write(&existing, "old();\n").unwrap();
+    symlink(&existing, s.cwd.join("linked.ts")).unwrap();
+    if let Ok(plan) = s.plan("UPDATE call AS c FROM '*.ts' SET c.name = 'fresh' WHERE c.name = 'old'") {
+        assert!(plan.apply().is_err() || plan.is_empty());
+    }
+    assert_eq!(std::fs::read_to_string(existing).unwrap(), "old();\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn apply_rechecks_parent_after_it_becomes_a_symlink() {
     use std::os::unix::fs::symlink;
 
