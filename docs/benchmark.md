@@ -21,6 +21,31 @@ Agents today locate code with grep and read only a window around the hit. That i
 
 What changed the numbers: compact output (tables grouped by file, blocks for code, short skipped-file notes) cut SQL-lang's totals by 18–27% compared with JSON; tool descriptions went from 938 to 529 tokens.
 
+## Real agent (`bench/llm_bench.py`, probe)
+
+The benchmarks above *simulate* grep strategies. This one runs Claude Code itself (`claude -p`, Sonnet 5) on the same questions with two toolsets: **grep** = Grep / Glob / Read, **sqlang** = only the SQL-lang `query` tool. User settings, hooks and other MCP servers are off; answers are checked against known ground truth. vite, 3 tasks, MCP tool search disabled in both modes (`ENABLE_TOOL_SEARCH=false`) so both start with their tools loaded.
+
+| Task | grep: turns / input tokens / cost | sqlang: turns / input tokens / cost |
+|---|---|---|
+| Where is `normalizePath` defined | 2 / 65.3k / $0.271¹ | 2 / 62.9k / $0.015–0.261¹ |
+| Show the test `'treats query syntax …'` | 2 / 65.9k / $0.034 | 2–3 / 63.3–95.2k / $0.021–0.041 |
+| Every call site of `isFileServingAllowed` | 2 / 65.8k / $0.034 | 4–5 / 128–162k / $0.052–0.064 |
+
+All answers correct in both modes. ¹ First run of a session pays prompt-cache creation; the spread is that, not the tool.
+
+What this shows:
+
+- **In a real agent loop, turns dominate cost, not tool output.** Each turn re-sends ~31k tokens of system prompt and tools; SQL-lang's saving per answer is hundreds of tokens. One extra turn costs more than every saving in the simulated benchmarks combined.
+- **SQL-lang is on par when the first query is the answer** (definition, test body): same 2 turns, slightly fewer input tokens.
+- **It loses when the agent double-checks.** On "every call site" the first query was already correct, yet Sonnet re-checked with `LIKE` and a text search, 2–3 extra turns, about +65% cost. grep answers in one call the model trusts.
+- **Fixed during the probe**, measured on the same tasks: MCP tool search added a `ToolSearch` turn to every sqlang run (harness setting, now disabled for the comparison); `FROM` became optional so the first query covers the whole repo instead of `'*.ts'` only; the tool description points to `extra.method` for method calls; result headers say how many files were searched. A preview line of code per row did **not** reduce re-checking and was removed.
+
+So the token savings in the sections above are real per answer, but they do not automatically become savings per task. That depends on how many turns the agent needs, and today a grep-trained model trusts grep more.
+
+```bash
+ENABLE_TOOL_SEARCH=false python3 bench/llm_bench.py <repo> target/release/sqlang --model claude-sonnet-5 [--modes grep,sqlang]
+```
+
 ## Random-target benchmark (`bench/bench_repo.py`)
 
 Targets are sampled at random (seed 42, 5 per task) from what SQL-lang itself finds in the repo, and every SQL-lang answer is checked to be non-empty. Baselines use `git grep -n`, which respects `.gitignore` like an agent's grep tool. Tool **input and output** are counted on both sides.

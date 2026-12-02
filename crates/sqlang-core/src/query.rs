@@ -482,8 +482,9 @@ impl Parser {
 
         let fields = if self.eat(&Tok::Op("(")) { Some(self.fields(&alias)?) } else { None };
 
-        self.expect(Tok::Kw("FROM"), "FROM")?;
-        let from = self.globs()?;
+        // FROM is optional for reads: default every source file (like grep in
+        // a repo). Write statements still require an explicit FROM.
+        let from = if self.eat(&Tok::Kw("FROM")) { self.globs()? } else { vec!["*".to_owned()] };
         let mut joins = Vec::new();
         while let Some(j) = self.join()? {
             if j.alias == alias || joins.iter().any(|o: &Join| o.alias == j.alias) {

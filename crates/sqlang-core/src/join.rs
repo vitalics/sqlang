@@ -24,6 +24,7 @@ pub struct Joined {
 struct Side {
     rows: Vec<CodeNode>,
     values: Vec<Value>,
+    files: usize,
 }
 
 /// A side is "preserved" when no OUTER join can bind it to NULL; only then may
@@ -94,7 +95,7 @@ fn scan_side(
         }
     }
     let values = out.rows.iter().map(CodeNode::to_value).collect();
-    Ok(Side { rows: out.rows, values })
+    Ok(Side { rows: out.rows, values, files: out.files_searched })
 }
 
 /// `l = r` where one side reads only earlier aliases and the other only the
@@ -211,6 +212,7 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
 
     let main = SideSpec { index: 0, entity: &q.entity, alias: &q.alias, from: &q.from };
     let mut sides = vec![scan_side(q, main, registry, opts, &mut warnings)?];
+    let main_files = sides[0].files;
     let mut tuples: Vec<Tuple> = (0..sides[0].rows.len()).map(|i| vec![Some(i)]).collect();
     for (k, join) in q.joins.iter().enumerate() {
         let from = join.from.as_deref().unwrap_or(&q.from);
@@ -264,5 +266,6 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
         warnings,
         fields: q.fields.clone(),
         joined: Some(Joined { aliases, tuples }),
+        files_searched: main_files,
     })
 }

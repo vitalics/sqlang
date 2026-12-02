@@ -52,7 +52,9 @@ fn err(src: &str) -> String {
 #[test]
 fn errors_are_readable() {
     assert!(err("SELECT call FROM").contains("expected string"));
-    assert!(err("SELECT call").contains("expected FROM"));
+    // FROM is optional for SELECT (defaults to every file); garbage after the entity is not.
+    assert_eq!(sqlang_core::parse("SELECT call").unwrap().from, vec!["*"]);
+    assert!(err("SELECT call WHERE").contains("expected expression"));
     assert!(err("SELECT call FROM '*.ts").contains("unterminated string"));
     assert!(err("SELECT call FROM '*.ts' LIMIT 1.5").contains("non-negative integer"));
     assert!(err("SELECT call FROM '*.ts' LIMIT -1").contains("unexpected character '-'"));

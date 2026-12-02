@@ -95,9 +95,12 @@ fn warnings_line(warnings: &[String]) -> String {
     format!("\n! {} file(s) skipped: {}{tail}", warnings.len(), shown.join("; "))
 }
 
-pub fn render(rows: &[Value], warnings: &[String]) -> String {
+/// `files`: how many source files the query searched; shown in the header so
+/// an agent can trust that the answer is complete (0 = unknown, omitted).
+pub fn render(rows: &[Value], warnings: &[String], files: usize) -> String {
+    let scope = if files > 0 { format!(" · {files} files searched") } else { String::new() };
     if rows.is_empty() {
-        return format!("0 rows{}", warnings_line(warnings));
+        return format!("0 rows{scope}{}", warnings_line(warnings));
     }
     let flat: Vec<BTreeMap<String, Value>> = rows
         .iter()
@@ -139,7 +142,7 @@ pub fn render(rows: &[Value], warnings: &[String]) -> String {
         );
         let header: Vec<&str> =
             head_cols.iter().map(|k| if grouped && k == "loc" { loc_label.as_str() } else { k.as_str() }).collect();
-        out.push_str(&format!("{} rows\n{}", rows.len(), header.join("\t")));
+        out.push_str(&format!("{} rows{scope}\n{}", rows.len(), header.join("\t")));
         let mut current: Option<String> = None;
         for r in &flat {
             let mut line: Vec<String> =
@@ -158,7 +161,7 @@ pub fn render(rows: &[Value], warnings: &[String]) -> String {
         }
     } else {
         // Blocks: `loc name ...` then the code. Header names only when ambiguous.
-        out.push_str(&format!("{} rows", rows.len()));
+        out.push_str(&format!("{} rows{scope}", rows.len()));
         for r in &flat {
             out.push_str("\n\n");
             let head: Vec<String> = head_cols
@@ -193,25 +196,25 @@ mod tests {
     #[test]
     fn table_merges_location() {
         let r = row(&[("path", "a.ts".into()), ("line", Value::Num(3.0)), ("column", Value::Num(5.0)), ("name", "f".into())]);
-        assert_eq!(render(&[r], &[]), "1 rows\nline:col\tname\na.ts\n  3:5\tf");
+        assert_eq!(render(&[r], &[], 0), "1 rows\nline:col\tname\na.ts\n  3:5\tf");
     }
 
     #[test]
     fn table_groups_rows_by_file() {
         let r = |p: &str, l: f64| row(&[("path", p.into()), ("line", Value::Num(l))]);
-        assert_eq!(render(&[r("a.ts", 1.0), r("a.ts", 9.0), r("b.ts", 2.0)], &[]), "3 rows\nline\na.ts\n  1\n  9\nb.ts\n  2");
+        assert_eq!(render(&[r("a.ts", 1.0), r("a.ts", 9.0), r("b.ts", 2.0)], &[], 0), "3 rows\nline\na.ts\n  1\n  9\nb.ts\n  2");
     }
 
     #[test]
     fn blocks_when_text_selected() {
         let r = row(&[("path", "a.ts".into()), ("line", Value::Num(1.0)), ("text", "f()\n  x".into())]);
-        assert_eq!(render(&[r], &[]), "1 rows\n\na.ts:1\nf()\n  x");
+        assert_eq!(render(&[r], &[], 0), "1 rows\n\na.ts:1\nf()\n  x");
     }
 
     #[test]
     fn lists_null_and_escapes() {
         let r = row(&[("args", Value::List(vec!["a\tb".into(), "<fn>".into()])), ("generics", Value::Null)]);
-        assert_eq!(render(&[r], &[]), "1 rows\nargs\tgenerics\n[\"a\\tb\",\"<fn>\"]\t-");
+        assert_eq!(render(&[r], &[], 0), "1 rows\nargs\tgenerics\n[\"a\\tb\",\"<fn>\"]\t-");
     }
 
     #[test]
@@ -219,13 +222,20 @@ mod tests {
         let c = row(&[("name", "add".into())]);
         let f = row(&[("path", "lib.ts".into()), ("line", Value::Num(1.0))]);
         let r = row(&[("c", c), ("f", f)]);
-        assert_eq!(render(&[r, row(&[("c", row(&[("name", "x".into())])), ("f", Value::Null)])], &[]),
+        assert_eq!(render(&[r, row(&[("c", row(&[("name", "x".into())])), ("f", Value::Null)])], &[], 0),
             "2 rows\nf.loc\tc.name\nlib.ts:1\tadd\n-\tx");
+    }
+
+    #[test]
+    fn files_searched_in_header() {
+        let r = row(&[("name", "f".into())]);
+        assert_eq!(render(&[r], &[], 609), "1 rows · 609 files searched\nname\nf");
+        assert_eq!(render(&[], &[], 12), "0 rows · 12 files searched");
     }
 
     #[test]
     fn empty_and_warnings() {
         let w: Vec<String> = (0..5).map(|i| format!("f{i}.ts: bad")).collect();
-        assert_eq!(render(&[], &w), "0 rows\n! 5 file(s) skipped: f0.ts; f1.ts; f2.ts (+2 more)");
+        assert_eq!(render(&[], &w, 0), "0 rows\n! 5 file(s) skipped: f0.ts; f1.ts; f2.ts (+2 more)");
     }
 }

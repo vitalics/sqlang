@@ -233,7 +233,7 @@ fn main() -> ExitCode {
         eprintln!("warning: {w}");
     }
     if flags.compact {
-        println!("{}", compact::render(&out.projected(), &out.warnings));
+        println!("{}", compact::render(&out.projected(), &out.warnings, out.files_searched));
         return ExitCode::SUCCESS;
     }
     if flags.json {

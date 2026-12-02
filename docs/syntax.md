@@ -2,7 +2,7 @@
 
 ```
 SELECT <entity> [AS alias] [(field, ...)]
-FROM '<glob>' [, '<glob>' ...]
+[FROM '<glob>' [, '<glob>' ...]]          -- default: every source file
 [[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN <entity> [AS b] [IN '<glob>', ...] ON <expr>] ...
 [WHERE <expr>]
 [ORDER BY <expr> [ASC | DESC]]
@@ -33,6 +33,8 @@ An entity is either a portable **category** or a language-specific **kind**. Det
 Without `AS`, the alias is the entity name: `SELECT call FROM '*.ts' WHERE call.name = 'test'`.
 
 ## FROM: globs
+
+`FROM` is optional for `SELECT`: without it the query searches every file a backend owns, like grep over a repo. Write statements always need an explicit `FROM`.
 
 - A pattern **without `/`** matches the file name anywhere under the working directory: `'*.test.ts'`.
 - A pattern **with `/`** matches the path relative to the working directory: `'packages/*/src/**/*.ts'`. Only its literal prefix (`packages/`) is walked, so a narrow path is much faster than `'*.ts'` on a big repo.

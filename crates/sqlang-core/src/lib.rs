@@ -97,6 +97,8 @@ pub struct Output {
     pub fields: Option<Vec<FieldPath>>,
     /// Set for JOIN queries instead of `rows`.
     pub joined: Option<Joined>,
+    /// Source files the query searched (matched FROM and have a backend).
+    pub files_searched: usize,
 }
 
 impl Output {
@@ -435,6 +437,7 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
         .and_then(|ix| q.filter.as_ref().and_then(|f| name_needles(f, &q.alias)).map(|n| ix.candidates(&n)));
 
     let mut out = Output { fields: q.fields.clone(), ..Output::default() };
+    out.files_searched = files.iter().filter(|f| registry.for_path(f).is_some()).count();
     // Without ORDER BY a LIMIT can stop early, so files go in bounded chunks;
     // otherwise everything is parsed in one parallel pass.
     let chunk = match (q.limit, &q.order_by) {

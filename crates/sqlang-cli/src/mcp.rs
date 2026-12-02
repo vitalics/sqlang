@@ -12,14 +12,14 @@ const DEFAULT_PROTOCOL: &str = "2025-06-18";
 // Descriptions are sent to the model once per session: every word costs
 // tokens. Keep them to grammar + one example; docs/ has the rest.
 const TOOL_DESCRIPTION: &str = "\
-Query code with SQL. Returns rows with path:line:col, code text if selected.
-SELECT <entity> [AS a] [(field,..)] FROM '<glob>',.. [[LEFT|RIGHT|FULL] JOIN <entity> AS b [IN '<glob>'] ON <expr>] [WHERE <expr>] [ORDER BY <expr> [DESC]] [LIMIT n]
+Query code with SQL. Results are complete: header shows rows + files searched.
+SELECT <entity> [AS a] [(field,..)] [FROM '<glob>',..] [[LEFT|RIGHT|FULL] JOIN <entity> AS b [IN '<glob>'] ON <expr>] [WHERE <expr>] [ORDER BY <expr> [DESC]] [LIMIT n]
 entity: call function type variable module * | kind: {KINDS}
-fields: name kind args generics text path line column endLine endColumn extra.* meta.{size,modified,rights} (default: all but meta). Select few: (path,line) for locations.
-ops: = != < > <= >= LIKE ('%','_') AND OR NOT IS [NOT] NULL; c.args[0]. Call args: literal values, callbacks '<fn>'.
-Glob without '/' matches file name anywhere.
+fields: name kind args generics text path line column endLine endColumn extra.* meta.* (default: all but meta). Select few: (path,line).
+ops: = != < > <= >= LIKE IN AND OR NOT IS NULL; c.args[0]. Call name = whole callee; methods: c.extra.method = 'm'.
+No FROM = all source files. Glob without '/' = file name anywhere.
 EXPLAIN [ANALYZE] <SELECT>: plan, actual counts, timings.
-e.g. SELECT call AS c (path,line) FROM '*.ts' WHERE c.name = 'fetch'";
+e.g. SELECT call AS c (path,line) WHERE c.name = 'fetch' OR c.extra.method = 'fetch'";
 
 /// `class interface enum typeAlias (type); function arrow method (function); ...`
 fn kinds_help(registry: &Registry) -> String {
@@ -180,7 +180,7 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Ind
             }
             if compact {
                 // Text only: no structuredContent, so the rows are not sent twice.
-                return json!({ "content": [{ "type": "text", "text": crate::compact::render(&rows, &out.warnings) }], "isError": false });
+                return json!({ "content": [{ "type": "text", "text": crate::compact::render(&rows, &out.warnings, out.files_searched) }], "isError": false });
             }
             let body = json!({ "count": out.len(), "rows": rows, "warnings": out.warnings });
             json!({
