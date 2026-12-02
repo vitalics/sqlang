@@ -6,7 +6,8 @@ use std::path::Path;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, CallExpression, Class, ExportDefaultDeclaration,
-    ExportDeclaration, ExportDefaultDeclarationKind, Expression, ExpressionStatement, Function,
+    ExportDeclaration, ExportDefaultDeclarationKind, ExportFromDeclaration, ExportNamedDeclaration,
+    ExportSpecifier, Expression, ImportDeclaration, ImportDeclarationSpecifier, ModuleExportName, ExpressionStatement, Function,
     VariableDeclaration,
     MethodDefinition, TSEnumDeclaration, TSExternalModuleDeclaration, TSInterfaceDeclaration, TSNamespaceDeclaration,
     TSTypeAliasDeclaration, TSTypeParameterDeclaration, VariableDeclarator,
@@ -33,6 +34,8 @@ const KINDS: &[KindDef] = &[
     KindDef::new("variable", Category::Variable, "variable declarator"),
     KindDef::new("namespace", Category::Module, "TS namespace: namespace X {}"),
     KindDef::new("module", Category::Module, "TS ambient module: declare module 'x' {}"),
+    KindDef::new("import", Category::Import, "one imported binding: import { a as b } from 'x'"),
+    KindDef::new("export", Category::Import, "one export specifier: export { a as b } [from 'x']"),
 ];
 
 fn category(kind: &str) -> Category {
@@ -68,11 +71,17 @@ impl Language for JavaScript {
     }
 
     /// oxc recovers from most syntax errors; any diagnostic counts here.
+    /// Some early errors (`break` outside a loop, duplicate `let`) are only
+    /// found by semantic analysis, so that runs too.
     fn check(&self, path: &Path, source: &str) -> Result<(), String> {
         let source_type = SourceType::from_path(path).map_err(|e| e.to_string())?;
         let allocator = Allocator::default();
         let ret = Parser::new(&allocator, source, source_type).parse();
-        match ret.diagnostics.iter().next() {
+        if let Some(d) = ret.diagnostics.iter().next() {
+            return Err(d.to_string());
+        }
+        let sem = oxc_semantic::SemanticBuilder::new().with_check_syntax_error(true).build(&ret.program);
+        match sem.diagnostics.iter().next() {
             Some(d) => Err(d.to_string()),
             None => Ok(()),
         }
@@ -237,7 +246,79 @@ impl<'s> Collector<'s> {
     }
 }
 
+impl<'s> Collector<'s> {
+    /// (name, renameable span): string-literal names (`export { a as "b-c" }`)
+    /// are not renameable through `name`.
+    fn export_name(&self, n: &ModuleExportName) -> (String, Option<Span>) {
+        match n {
+            ModuleExportName::StringLiteral(s) => (s.value.display().to_string(), None),
+            other => (self.text(other.span()).to_owned(), Some(other.span())),
+        }
+    }
+
+    /// Rows for `export { a, b as c }` (with or without `from`). Each
+    /// specifier is its own row; one specifier alone is deletable as a statement.
+    fn export_specifiers(&mut self, specs: &[ExportSpecifier], decl: Span, source: Option<String>) {
+        for spec in specs {
+            let (name, name_span) = self.export_name(&spec.local);
+            let (exported, _) = self.export_name(&spec.exported);
+            if specs.len() == 1 {
+                self.wrap(spec.span, decl);
+            }
+            let mut row = Row::new("export", spec.span, name).named(name_span);
+            row.extra.insert("exported".into(), Value::Str(exported));
+            if let Some(src) = &source {
+                row.extra.insert("source".into(), Value::Str(src.clone()));
+            }
+            self.push(row);
+        }
+    }
+}
+
 impl<'a> Visit<'a> for Collector<'_> {
+    fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
+        let source = it.source.value.display().to_string();
+        let specs: &[ImportDeclarationSpecifier] = it.specifiers.as_ref().map_or(&[], |v| v.as_slice());
+        for spec in specs {
+            let (row, local) = match spec {
+                ImportDeclarationSpecifier::ImportSpecifier(s) => {
+                    let (name, name_span) = self.export_name(&s.imported);
+                    (Row::new("import", s.span, name).named(name_span), s.local.name.to_string())
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(s) => {
+                    let mut row = Row::new("import", s.span, s.local.name.to_string()).named(Some(s.local.span));
+                    row.extra.insert("default".into(), Value::Bool(true));
+                    (row, s.local.name.to_string())
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(s) => {
+                    let mut row = Row::new("import", s.span, s.local.name.to_string()).named(Some(s.local.span));
+                    row.extra.insert("namespace".into(), Value::Bool(true));
+                    (row, s.local.name.to_string())
+                }
+            };
+            let span = row.span;
+            let mut row = row;
+            row.extra.insert("source".into(), Value::Str(source.clone()));
+            row.extra.insert("local".into(), Value::Str(local));
+            if specs.len() == 1 {
+                // `import { a } from 'x';` alone: DELETE removes the whole line.
+                self.wrap(span, it.span);
+            }
+            self.push(row);
+        }
+        walk::walk_import_declaration(self, it);
+    }
+
+    fn visit_export_named_declaration(&mut self, it: &ExportNamedDeclaration<'a>) {
+        self.export_specifiers(&it.specifiers, it.span, None);
+        walk::walk_export_named_declaration(self, it);
+    }
+
+    fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
+        self.export_specifiers(&it.specifiers, it.span, Some(it.source.value.display().to_string()));
+        walk::walk_export_from_declaration(self, it);
+    }
+
     fn visit_export_declaration(&mut self, it: &ExportDeclaration<'a>) {
         let d = it.declaration.span();
         self.wrap(d, it.span);

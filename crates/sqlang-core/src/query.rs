@@ -215,6 +215,25 @@ struct Parser {
 }
 
 impl Parser {
+    fn peek2(&self) -> &Tok {
+        &self.toks[(self.p + 1).min(self.toks.len() - 1)].0
+    }
+
+    /// `x IN (a, b, ...)` → `x = a OR x = b ...` (comparison precedence).
+    fn in_list(&mut self, left: Expr) -> Result<Expr, Error> {
+        self.expect(Tok::Op("("), "'(' after IN")?;
+        let mut items = vec![self.expr(3)?];
+        while self.eat(&Tok::Op(",")) {
+            items.push(self.expr(3)?);
+        }
+        self.expect(Tok::Op(")"), "')' after IN list")?;
+        Ok(items
+            .into_iter()
+            .map(|it| Expr::Binary(BinOp::Eq, Box::new(left.clone()), Box::new(it)))
+            .reduce(|a, b| Expr::Binary(BinOp::Or, Box::new(a), Box::new(b)))
+            .expect("at least one item"))
+    }
+
     fn peek(&self) -> &Tok {
         &self.toks[self.p].0
     }
@@ -303,6 +322,23 @@ impl Parser {
                 left = Expr::Binary(op, Box::new(left), Box::new(Expr::Literal(Value::Null)));
                 continue;
             }
+            if *self.peek() == Tok::Kw("IN") && 3 > min_prec {
+                self.bump();
+                left = self.in_list(left)?;
+                continue;
+            }
+            // `x NOT LIKE p`, `x NOT IN (...)`.
+            if *self.peek() == Tok::Kw("NOT") && matches!(self.peek2(), Tok::Kw("LIKE" | "IN")) && 3 > min_prec {
+                self.bump();
+                left = if self.eat(&Tok::Kw("IN")) {
+                    self.in_list(left)?
+                } else {
+                    self.bump();
+                    Expr::Binary(BinOp::Like, Box::new(left), Box::new(self.expr(3)?))
+                };
+                left = Expr::Not(Box::new(left));
+                continue;
+            }
             let Some((op, prec)) = BinOp::from_tok(self.peek()) else { break };
             if prec <= min_prec {
                 break;
@@ -383,11 +419,22 @@ impl Parser {
                     return self.err("field name");
                 }
             }];
-            while self.eat(&Tok::Op(".")) {
-                match self.bump() {
-                    Tok::Ident(s) => path.push(s),
-                    Tok::Kw(k) => path.push(k.to_ascii_lowercase()),
-                    _ => return self.err("field name"),
+            loop {
+                if self.eat(&Tok::Op(".")) {
+                    match self.bump() {
+                        Tok::Ident(s) => path.push(s),
+                        Tok::Kw(k) => path.push(k.to_ascii_lowercase()),
+                        _ => return self.err("field name"),
+                    }
+                } else if self.eat(&Tok::Op("[")) {
+                    // `args[0]`: index segment, output key "args.0" / {"args": {"0": ...}}.
+                    match self.bump() {
+                        Tok::Num(n) if n >= 0.0 && n.fract() == 0.0 => path.push((n as usize).to_string()),
+                        _ => return self.err("non-negative integer index"),
+                    }
+                    self.expect(Tok::Op("]"), "']'")?;
+                } else {
+                    break;
                 }
             }
             if path.len() > 1 && path[0] == alias {

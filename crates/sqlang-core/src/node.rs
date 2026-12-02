@@ -40,6 +40,10 @@ impl Value {
                 items.get(*i as usize).cloned().unwrap_or(Value::Null)
             }
             (Value::List(items), Value::Str(k)) if k == "length" => Value::Num(items.len() as f64),
+            // Index from a field path segment: `(args[0])` → key "0".
+            (Value::List(items), Value::Str(k)) if k.parse::<usize>().is_ok() => {
+                items.get(k.parse::<usize>().unwrap_or(usize::MAX)).cloned().unwrap_or(Value::Null)
+            }
             (Value::Str(s), Value::Str(k)) if k == "length" => Value::Num(s.chars().count() as f64),
             (Value::Map(m), Value::Str(k)) => m.get(k).cloned().unwrap_or(Value::Null),
             _ => Value::Null,
@@ -84,11 +88,20 @@ pub enum Category {
     Variable,
     /// Grouping scopes: module, namespace, package, impl block.
     Module,
+    /// Links between files: imports and re-exports (`import { a } from 'x'`,
+    /// `export { a }`). Renaming a symbol touches these too.
+    Import,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] =
-        [Category::Call, Category::Function, Category::Type, Category::Variable, Category::Module];
+    pub const ALL: [Category; 6] = [
+        Category::Call,
+        Category::Function,
+        Category::Type,
+        Category::Variable,
+        Category::Module,
+        Category::Import,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -97,6 +110,7 @@ impl Category {
             Category::Type => "type",
             Category::Variable => "variable",
             Category::Module => "module",
+            Category::Import => "import",
         }
     }
 

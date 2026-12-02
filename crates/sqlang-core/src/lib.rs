@@ -34,7 +34,7 @@ pub enum Error {
     Syntax(String),
     #[error("EvalError: {0}")]
     Eval(String),
-    #[error("unknown entity '{0}'. Categories: call, function, type, variable, module, functionDefinition, *. Kinds: {1}")]
+    #[error("unknown entity '{0}'. Categories: call, function, type, variable, module, import, functionDefinition, *. Kinds: {1}")]
     UnknownEntity(String, String),
     #[error("unknown field '{0}'. Known: *, kind, category, lang, name, args, generics, text, path, file, line, column, endLine, endColumn, meta[.<key>], extra[.<key>]")]
     UnknownField(String),
