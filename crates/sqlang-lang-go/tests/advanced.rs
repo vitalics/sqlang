@@ -148,6 +148,27 @@ fn literal_arguments_and_implicit_import_binding() {
 }
 
 #[test]
+fn generic_interface_method_and_embedded_member() {
+    let source = "package p\ntype Reader[T any] interface {\n Read(T) (T, error)\n io.Reader\n}\n";
+    Go.check(Path::new("a.go"), source).unwrap();
+    let rows = Go.extract(Path::new("a.go"), source).unwrap();
+    let iface = row(&rows, "interface", "Reader");
+    assert_eq!(iface.generics, ["T any"]);
+    let method = row(&rows, "method", "Read");
+    assert_eq!(method.extra.get("interface"), Some(&Value::from("Reader")));
+    assert_eq!(method.args, [Value::from("T")]);
+    assert_eq!(
+        method.extra.get("returns"),
+        Some(&Value::from("(T, error)"))
+    );
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.kind == "method" && r.name == "Reader")
+    );
+}
+
+#[test]
 fn defined_types_short_bindings_and_literal_arguments() {
     let source = "package demo\ntype UserID string\nfunc Run() {\n first, second := 1, 2\n sink(true, false, nil, 1_000, 1.5, `raw`)\n _ = first\n _ = second\n}\n";
     Go.check(Path::new("demo.go"), source).unwrap();

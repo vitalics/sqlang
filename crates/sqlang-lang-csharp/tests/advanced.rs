@@ -6,6 +6,37 @@ use std::path::Path;
 use sqlang_core::{Language, Value};
 use sqlang_lang_csharp::CSharp;
 
+#[test]
+fn explicit_conversion_two_parameter_indexer_and_attributed_event() {
+    let source = "public class Grid {\n [System.Obsolete]\n public event System.EventHandler Changed;\n public int this[int row, int column] { get => row + column; set {} }\n public static explicit operator int(Grid g) => 0;\n}\n";
+    CSharp.check(Path::new("Grid.cs"), source).unwrap();
+    let rows = CSharp.extract(Path::new("Grid.cs"), source).unwrap();
+    let event = rows
+        .iter()
+        .find(|r| r.kind == "event" && r.name == "Changed")
+        .unwrap();
+    assert_eq!(
+        event.extra.get("type"),
+        Some(&Value::from("System.EventHandler"))
+    );
+    let (a, b) = event.stmt_span.unwrap();
+    assert!(source[a..b].starts_with("[System.Obsolete]"));
+    let indexer = rows
+        .iter()
+        .find(|r| r.kind == "indexer" && r.name == "this")
+        .unwrap();
+    assert_eq!(
+        indexer.args,
+        [Value::from("int row"), Value::from("int column")]
+    );
+    let conversion = rows
+        .iter()
+        .find(|r| r.kind == "operator" && r.name == "explicit operator int")
+        .unwrap();
+    assert_eq!(conversion.args, [Value::from("Grid g")]);
+    assert!(conversion.name_span.is_none());
+}
+
 fn row<'a>(rows: &'a [sqlang_core::CodeNode], kind: &str, name: &str) -> &'a sqlang_core::CodeNode {
     rows.iter()
         .find(|r| r.kind == kind && r.name == name)

@@ -104,3 +104,31 @@ fn literal_arguments_and_dotted_calls_keep_semantic_names() {
     assert!(spans.iter().all(|r| r.text.is_empty()));
     assert_eq!(spans.len(), rows.len());
 }
+
+#[test]
+fn decorated_class_with_decorated_async_method_preserves_metadata_and_delete_span() {
+    let source = "@register('service')\nclass Service(Base):\n    @classmethod\n    @trace\n    async def load(cls, key: str) -> dict:\n        return {}\n";
+    Python.check(Path::new("service.py"), source).unwrap();
+    let rows = Python.extract(Path::new("service.py"), source).unwrap();
+    let class = row(&rows, "class", "Service");
+    assert_eq!(
+        class.extra.get("decorators"),
+        Some(&Value::List(vec![Value::from("register('service')")]))
+    );
+    assert_eq!(
+        class.extra.get("extends"),
+        Some(&Value::List(vec![Value::from("Base")]))
+    );
+    let method = row(&rows, "method", "load");
+    assert_eq!(
+        method.extra.get("decorators"),
+        Some(&Value::List(vec![
+            Value::from("classmethod"),
+            Value::from("trace")
+        ]))
+    );
+    assert_eq!(method.extra.get("async"), Some(&Value::Bool(true)));
+    assert_eq!(method.extra.get("returns"), Some(&Value::from("dict")));
+    let (a, b) = method.stmt_span.unwrap();
+    assert!(source[a..b].starts_with("@classmethod"));
+}

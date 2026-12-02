@@ -3,6 +3,26 @@ use std::path::Path;
 use sqlang_core::{Language, Value};
 use sqlang_lang_rust::Rust;
 
+#[test]
+fn macro_rules_preserves_repeated_patterns_as_separate_arguments() {
+    let source = "macro_rules! repeat {\n ($x:expr) => { $x };\n ($x:expr) => { ($x) };\n}\nfn main() { repeat!(1); }\n";
+    Rust.check(Path::new("a.rs"), source).unwrap();
+    let rows = Rust.extract(Path::new("a.rs"), source).unwrap();
+    let definition = rows
+        .iter()
+        .find(|r| r.kind == "macroDef" && r.name == "repeat")
+        .unwrap();
+    assert_eq!(
+        definition.args,
+        [Value::from("($x:expr)"), Value::from("($x:expr)")]
+    );
+    let invocation = rows
+        .iter()
+        .find(|r| r.kind == "macro" && r.name == "repeat")
+        .unwrap();
+    assert_eq!(invocation.text, "repeat!(1)");
+}
+
 fn row<'a>(rows: &'a [sqlang_core::CodeNode], kind: &str, name: &str) -> &'a sqlang_core::CodeNode {
     rows.iter()
         .find(|r| r.kind == kind && r.name == name)

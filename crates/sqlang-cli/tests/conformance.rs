@@ -116,7 +116,11 @@ struct Dir(PathBuf);
 impl Dir {
     fn new(case: &Case) -> Dir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let p = std::env::temp_dir().join(format!("sqlang-conf-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let p = std::env::temp_dir().join(format!(
+            "sqlang-conf-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         std::fs::create_dir_all(&p).unwrap();
         std::fs::write(p.join(case.file), case.source).unwrap();
         Dir(p)
@@ -130,7 +134,9 @@ impl Drop for Dir {
 }
 
 fn rows(case: &Case) -> Vec<CodeNode> {
-    case.lang.extract(Path::new(case.file), case.source).unwrap_or_else(|e| panic!("{}: {e}", case.lang.id()))
+    case.lang
+        .extract(Path::new(case.file), case.source)
+        .unwrap_or_else(|e| panic!("{}: {e}", case.lang.id()))
 }
 
 fn slice(case: &Case, span: Option<(usize, usize)>) -> Option<&'static str> {
@@ -141,7 +147,9 @@ fn slice(case: &Case, span: Option<(usize, usize)>) -> Option<&'static str> {
 fn planned(case: &Case, dir: &Dir, sql: &str) -> Result<String, String> {
     let st = parse_statement(sql).map_err(|e| e.to_string())?;
     let p = plan(&st, &registry(), &Options::new(&dir.0)).map_err(|e| e.to_string())?;
-    Ok(p.changes.first().map_or_else(|| case.source.to_owned(), |c| c.after.clone()))
+    Ok(p.changes
+        .first()
+        .map_or_else(|| case.source.to_owned(), |c| c.after.clone()))
 }
 
 fn each(test: impl Fn(&Case)) {
@@ -158,10 +166,24 @@ fn definition_found_with_name_and_statement_spans() {
             .iter()
             .find(|r| r.category == sqlang_core::Category::Function && r.name == c.target)
             .unwrap_or_else(|| panic!("{}: no function {}", c.lang.id(), c.target));
-        assert_eq!(slice(c, f.name_span), Some(c.target), "{}: name_span", c.lang.id());
+        assert_eq!(
+            slice(c, f.name_span),
+            Some(c.target),
+            "{}: name_span",
+            c.lang.id()
+        );
         let stmt = slice(c, f.stmt_span).unwrap_or_else(|| panic!("{}: no stmt_span", c.lang.id()));
-        assert!(stmt.starts_with(c.target_stmt_prefix), "{}: stmt starts {stmt:?}", c.lang.id());
-        assert_eq!(&c.source[f.start..f.end], f.text, "{}: text == source[start..end]", c.lang.id());
+        assert!(
+            stmt.starts_with(c.target_stmt_prefix),
+            "{}: stmt starts {stmt:?}",
+            c.lang.id()
+        );
+        assert_eq!(
+            &c.source[f.start..f.end],
+            f.text,
+            "{}: text == source[start..end]",
+            c.lang.id()
+        );
     });
 }
 
@@ -169,10 +191,23 @@ fn definition_found_with_name_and_statement_spans() {
 fn delete_removes_definition_and_file_still_parses() {
     each(|c| {
         let d = Dir::new(c);
-        let after = planned(c, &d, &format!("DELETE function AS f FROM '{}' WHERE f.name = '{}'", c.file, c.unused))
-            .unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
-        assert!(!after.contains(c.unused), "{}: still there:\n{after}", c.lang.id());
-        c.lang.check(Path::new(c.file), &after).unwrap_or_else(|e| panic!("{}: broken after delete: {e}\n{after}", c.lang.id()));
+        let after = planned(
+            c,
+            &d,
+            &format!(
+                "DELETE function AS f FROM '{}' WHERE f.name = '{}'",
+                c.file, c.unused
+            ),
+        )
+        .unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert!(
+            !after.contains(c.unused),
+            "{}: still there:\n{after}",
+            c.lang.id()
+        );
+        c.lang
+            .check(Path::new(c.file), &after)
+            .unwrap_or_else(|e| panic!("{}: broken after delete: {e}\n{after}", c.lang.id()));
     });
 }
 
@@ -180,10 +215,21 @@ fn delete_removes_definition_and_file_still_parses() {
 fn method_call_rename_keeps_the_receiver() {
     each(|c| {
         let d = Dir::new(c);
-        let new = c.renamed_call.trim_start_matches("obj.svc.").trim_end_matches("(1)");
-        let sql = format!("UPDATE call AS x FROM '{}' SET x.name = '{new}' WHERE x.extra.method = '{}'", c.file, c.old_method);
+        let new = c
+            .renamed_call
+            .trim_start_matches("obj.svc.")
+            .trim_end_matches("(1)");
+        let sql = format!(
+            "UPDATE call AS x FROM '{}' SET x.name = '{new}' WHERE x.extra.method = '{}'",
+            c.file, c.old_method
+        );
         let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
-        assert!(after.contains(c.renamed_call), "{}: expected {}:\n{after}", c.lang.id(), c.renamed_call);
+        assert!(
+            after.contains(c.renamed_call),
+            "{}: expected {}:\n{after}",
+            c.lang.id(),
+            c.renamed_call
+        );
     });
 }
 
@@ -195,8 +241,18 @@ fn aliased_import_has_imported_name_and_local_alias() {
             .iter()
             .find(|r| r.kind == "import")
             .unwrap_or_else(|| panic!("{}: no import row", c.lang.id()));
-        assert_eq!(imp.category, sqlang_core::Category::Import, "{}", c.lang.id());
-        assert_eq!((imp.name.as_str(), imp.extra.get("local")), (c.import.0, Some(&Value::from(c.import.1))), "{}", c.lang.id());
+        assert_eq!(
+            imp.category,
+            sqlang_core::Category::Import,
+            "{}",
+            c.lang.id()
+        );
+        assert_eq!(
+            (imp.name.as_str(), imp.extra.get("local")),
+            (c.import.0, Some(&Value::from(c.import.1))),
+            "{}",
+            c.lang.id()
+        );
     });
 }
 
@@ -220,9 +276,16 @@ fn test_functions_are_marked() {
 fn edit_that_breaks_syntax_is_refused() {
     each(|c| {
         let d = Dir::new(c);
-        let sql = format!("UPDATE function AS f FROM '{}' SET f.text = '{}' WHERE f.name = '{}'", c.file, c.broken, c.target);
+        let sql = format!(
+            "UPDATE function AS f FROM '{}' SET f.text = '{}' WHERE f.name = '{}'",
+            c.file, c.broken, c.target
+        );
         let err = planned(c, &d, &sql).expect_err(c.lang.id());
-        assert!(err.contains("would break the file"), "{}: {err}", c.lang.id());
+        assert!(
+            err.contains("would break the file"),
+            "{}: {err}",
+            c.lang.id()
+        );
     });
 }
 
@@ -250,7 +313,13 @@ fn names_in_source_promise_holds() {
             if r.name.starts_with('<') || r.name == "*" {
                 continue;
             }
-            assert!(c.source.contains(&r.name), "{}: {} name {:?} not in source", c.lang.id(), r.kind, r.name);
+            assert!(
+                c.source.contains(&r.name),
+                "{}: {} name {:?} not in source",
+                c.lang.id(),
+                r.kind,
+                r.name
+            );
         }
     });
 }
@@ -262,12 +331,23 @@ fn name_query_matches_with_and_without_prefilter() {
     each(|c| {
         let d = Dir::new(c);
         let reg = registry();
-        let q1 = format!("SELECT function AS f FROM '{}' WHERE f.name = '{}'", c.file, c.target);
-        let q2 = format!("SELECT function AS f FROM '{}' WHERE f.name IN ('{}', 'zz_absent')", c.file, c.target);
+        let q1 = format!(
+            "SELECT function AS f FROM '{}' WHERE f.name = '{}'",
+            c.file, c.target
+        );
+        let q2 = format!(
+            "SELECT function AS f FROM '{}' WHERE f.name IN ('{}', 'zz_absent')",
+            c.file, c.target
+        );
         let a = execute(&q1, &reg, &d.0).unwrap().rows.len();
         let b = execute(&q2, &reg, &d.0).unwrap().rows.len();
         assert_eq!((a, b), (1, 1), "{}", c.lang.id());
-        let none = execute(&format!("SELECT * AS x FROM '{}' WHERE x.name = 'zz_absent'", c.file), &reg, &d.0).unwrap();
+        let none = execute(
+            &format!("SELECT * AS x FROM '{}' WHERE x.name = 'zz_absent'", c.file),
+            &reg,
+            &d.0,
+        )
+        .unwrap();
         assert!(none.rows.is_empty(), "{}", c.lang.id());
     });
 }
@@ -277,7 +357,14 @@ fn every_backend_declares_writes_and_version() {
     each(|c| {
         assert!(c.lang.supports_writes(), "{}", c.lang.id());
         assert!(!c.lang.version().is_empty());
-        assert!(c.lang.extensions().iter().any(|e| c.file.ends_with(&format!(".{e}"))), "{}", c.lang.id());
+        assert!(
+            c.lang
+                .extensions()
+                .iter()
+                .any(|e| c.file.ends_with(&format!(".{e}"))),
+            "{}",
+            c.lang.id()
+        );
     });
 }
 
@@ -285,9 +372,17 @@ fn every_backend_declares_writes_and_version() {
 fn set_local_renames_only_the_import_alias() {
     each(|c| {
         let d = Dir::new(c);
-        let sql = format!("UPDATE import AS i FROM '{}' SET i.local = 'k' WHERE i.extra.local = '{}'", c.file, c.import.1);
+        let sql = format!(
+            "UPDATE import AS i FROM '{}' SET i.local = 'k' WHERE i.extra.local = '{}'",
+            c.file, c.import.1
+        );
         let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
-        assert!(after.contains(c.realiased), "{}: expected {:?}:\n{after}", c.lang.id(), c.realiased);
+        assert!(
+            after.contains(c.realiased),
+            "{}: expected {:?}:\n{after}",
+            c.lang.id(),
+            c.realiased
+        );
     });
 }
 
@@ -299,4 +394,51 @@ fn set_local_without_alias_is_an_error() {
     std::fs::write(d.0.join("b.ts"), "import { plain } from './x';\n").unwrap();
     let err = planned(case, &d, "UPDATE import AS i FROM 'b.ts' SET i.local = 'k'").unwrap_err();
     assert!(err.contains("has no alias"), "{err}");
+}
+
+#[test]
+fn set_local_skips_identical_text_inside_imported_name_or_path() {
+    for (lang, file, source, sql, expected) in [
+        (
+            "go",
+            "a.go",
+            "package p\nimport util \"x/util\"\n",
+            "UPDATE import AS i FROM 'a.go' SET i.local = 'renamed' WHERE i.name = 'util'",
+            "package p\nimport renamed \"x/util\"\n",
+        ),
+        (
+            "py",
+            "a.py",
+            "import os.path as path\n",
+            "UPDATE import AS i FROM 'a.py' SET i.local = 'renamed' WHERE i.name = 'os.path'",
+            "import os.path as renamed\n",
+        ),
+    ] {
+        let case = CASES.iter().find(|c| c.lang.id() == lang).unwrap();
+        let d = Dir::new(case);
+        std::fs::write(d.0.join(file), source).unwrap();
+        let statement = parse_statement(sql).unwrap();
+        let planned = plan(&statement, &registry(), &Options::new(&d.0)).unwrap();
+        assert_eq!(planned.edits(), 1, "{lang}");
+        assert_eq!(planned.changes[0].after, expected, "{lang}");
+    }
+}
+
+#[test]
+fn set_local_on_go_and_python_imports_without_alias_is_refused() {
+    for (lang, file, source) in [
+        ("go", "a.go", "package p\nimport \"x/util\"\n"),
+        ("py", "a.py", "import os.path\n"),
+    ] {
+        let case = CASES.iter().find(|c| c.lang.id() == lang).unwrap();
+        let d = Dir::new(case);
+        std::fs::write(d.0.join(file), source).unwrap();
+        let sql = format!("UPDATE import AS i FROM '{file}' SET i.local = 'renamed'");
+        let statement = parse_statement(&sql).unwrap();
+        let error = plan(&statement, &registry(), &Options::new(&d.0))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("has no alias"), "{lang}: {error}");
+        assert_eq!(std::fs::read_to_string(d.0.join(file)).unwrap(), source);
+    }
 }
