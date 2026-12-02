@@ -48,6 +48,26 @@ struct SideSpec<'a> {
     from: &'a [String],
 }
 
+/// WHERE conjuncts that read only `alias`, applied while scanning that side;
+/// `None` when the side can be NULL-extended (pushing down would change results).
+pub(crate) fn pushed_filter(q: &Query, side: usize, alias: &str) -> Option<Expr> {
+    if !preserved(q, side) {
+        return None;
+    }
+    let parts = q.filter.as_ref().map(conjuncts).unwrap_or_default();
+    and_all(
+        parts
+            .into_iter()
+            .filter(|c| {
+                let mut ids = Vec::new();
+                idents(c, &mut ids);
+                !ids.is_empty() && ids.iter().all(|i| i == alias)
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
 fn scan_side(
     q: &Query,
     spec: SideSpec,
@@ -56,22 +76,7 @@ fn scan_side(
     warnings: &mut Vec<String>,
 ) -> Result<Side, Error> {
     let SideSpec { index: side, entity, alias, from } = spec;
-    let pushed = if preserved(q, side) {
-        let parts = q.filter.as_ref().map(conjuncts).unwrap_or_default();
-        and_all(
-            parts
-                .into_iter()
-                .filter(|c| {
-                    let mut ids = Vec::new();
-                    idents(c, &mut ids);
-                    !ids.is_empty() && ids.iter().all(|i| i == alias)
-                })
-                .cloned()
-                .collect(),
-        )
-    } else {
-        None
-    };
+    let pushed = pushed_filter(q, side, alias);
     let side_q = Query {
         entity: entity.to_owned(),
         alias: alias.to_owned(),
@@ -94,7 +99,7 @@ fn scan_side(
 
 /// `l = r` where one side reads only earlier aliases and the other only the
 /// new one. Returns (expr over earlier sides, expr over the new side).
-fn hash_key<'e>(on: &'e Expr, prev: &[String], new: &str) -> Option<(&'e Expr, &'e Expr)> {
+pub(crate) fn hash_key<'e>(on: &'e Expr, prev: &[String], new: &str) -> Option<(&'e Expr, &'e Expr)> {
     let reads = |e: &Expr| {
         let mut v = Vec::new();
         idents(e, &mut v);
@@ -204,7 +209,19 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
         let from = join.from.as_deref().unwrap_or(&q.from);
         let spec = SideSpec { index: k + 1, entity: &join.entity, alias: &join.alias, from };
         sides.push(scan_side(q, spec, registry, opts, &mut warnings)?);
+        let t0 = std::time::Instant::now();
+        let before = tuples.len();
         tuples = join_step(tuples, join, &aliases[..=k + 1], &sides)?;
+        if let Some(st) = opts.stats {
+            let how = if hash_key(&join.on, &aliases[..=k], &join.alias).is_some() { "hash" } else { "nested loop" };
+            st.note(format!(
+                "join {}: {how}, {before} × {} rows → {} rows, {:.1} ms",
+                join.alias,
+                sides[k + 1].rows.len(),
+                tuples.len(),
+                t0.elapsed().as_secs_f64() * 1000.0
+            ));
+        }
     }
 
     if let Some(filter) = &q.filter {

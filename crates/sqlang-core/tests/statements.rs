@@ -62,5 +62,5 @@ fn errors() {
     assert!(err("INSERT INTO 'a' AT MIDDLE VALUES ('x')").contains("START or END"));
     assert!(err("INSERT INTO 'a' VALUES ()").contains("expected string"));
     assert!(err("UPSERT function 'a' VALUES ('x')").contains("expected INTO"));
-    assert!(err("DROP TABLE x").contains("expected SELECT, UPDATE, DELETE, INSERT, UPSERT or RENAME"));
+    assert!(err("DROP TABLE x").contains("expected SELECT, EXPLAIN, UPDATE, DELETE, INSERT, UPSERT or RENAME"));
 }

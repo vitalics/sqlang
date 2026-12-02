@@ -14,6 +14,8 @@ First version.
 - Operators: comparisons, `LIKE` / `NOT LIKE`, `IN` / `NOT IN`, `IS [NOT] NULL`, `AND` / `OR` / `NOT`.
 - `INNER` / `LEFT` / `RIGHT` / `FULL OUTER JOIN` with hash joins for equality `ON`.
 
+- `EXPLAIN [ANALYZE] SELECT ...`: entity resolution, glob matching, prefilter, pushdown, join strategy; with ANALYZE file / row funnels and walk / scan / sort / join timings.
+
 ### Refactoring
 - `UPDATE ... SET name | text | local` (`local` renames an import alias; `SET name` on a call renames only the last callee segment: receivers are kept), `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
 - Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.

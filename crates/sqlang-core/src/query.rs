@@ -16,7 +16,7 @@ const KEYWORDS: &[&str] = &[
     "SELECT", "AS", "FROM", "WHERE", "LIMIT", "AND", "OR", "NOT", "LIKE", "TRUE", "FALSE", "NULL",
     "ORDER", "BY", "ASC", "DESC", "IS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "ON",
     "IN", "UPDATE", "SET", "DELETE", "INSERT", "INTO", "UPSERT", "VALUES", "BEFORE", "AFTER", "AT", "START",
-    "END", "RENAME", "SYMBOL", "TO",
+    "END", "RENAME", "SYMBOL", "TO", "EXPLAIN", "ANALYZE",
 ];
 const OPERATORS: &[&str] = &[
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", ".", ",", "(", ")", "[",
@@ -195,6 +195,8 @@ pub enum Position {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     Select(Query),
+    /// `EXPLAIN [ANALYZE] SELECT ...`: the plan, and with ANALYZE the counts and timings of a run.
+    Explain { query: Query, analyze: bool },
     /// `UPDATE <entity> [AS a] FROM '<glob>' SET a.name = <expr>[, a.text = <expr>] [WHERE] [LIMIT]`
     Update { target: Query, sets: Vec<(String, Expr)> },
     /// `DELETE <entity> [AS a] FROM '<glob>' [WHERE] [LIMIT]`
@@ -577,6 +579,14 @@ impl Parser {
     fn statement(&mut self) -> Result<Statement, Error> {
         let st = match self.peek() {
             Tok::Kw("SELECT") => return self.query().map(Statement::Select),
+            Tok::Kw("EXPLAIN") => {
+                self.bump();
+                let analyze = self.eat(&Tok::Kw("ANALYZE"));
+                if *self.peek() != Tok::Kw("SELECT") {
+                    return self.err("SELECT after EXPLAIN (write statements: run them without --write to see the diff)");
+                }
+                return Ok(Statement::Explain { query: self.query()?, analyze });
+            }
             Tok::Kw("UPDATE") => {
                 self.bump();
                 let mut target = self.target()?;
@@ -657,7 +667,7 @@ impl Parser {
                 let values = self.values()?;
                 Statement::Upsert { entity, file, values }
             }
-            _ => return self.err("SELECT, UPDATE, DELETE, INSERT, UPSERT or RENAME"),
+            _ => return self.err("SELECT, EXPLAIN, UPDATE, DELETE, INSERT, UPSERT or RENAME"),
         };
         self.expect(Tok::Eof, "end of statement")?;
         Ok(st)
@@ -669,6 +679,7 @@ impl Parser {
 pub fn parse(src: &str) -> Result<Query, Error> {
     match parse_statement(src)? {
         Statement::Select(q) => Ok(q),
+        Statement::Explain { .. } => Err(Error::Syntax("EXPLAIN is not a row query; run it with sqlang_core::explain".into())),
         _ => Err(Error::Syntax("this is a write statement; run it with --write / the mutate tool".into())),
     }
 }

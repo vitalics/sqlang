@@ -64,7 +64,7 @@ export function fetchUser(id: string) {
 
 **`json`** returns `{"count", "rows", "warnings"}` as text and as `structuredContent`, for clients that parse results.
 
-Errors (bad syntax, unknown field) come back as `isError: true` with the message, so the agent can fix the query and retry.
+Errors (bad syntax, unknown field) come back as `isError: true` with the message, so the agent can fix the query and retry. `EXPLAIN [ANALYZE] SELECT ...` through `query` returns the plan text ([syntax.md](syntax.md#explain-and-explain-analyze)): useful when a query is slow or returns 0 rows.
 
 ## Tool: `mutate`
 

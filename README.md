@@ -54,6 +54,7 @@ DELETE <entity> AS a FROM '<glob>' [WHERE ...]
 INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT ...) | AFTER (SELECT ...)] VALUES ('<code>', ...)
 UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
 RENAME <entity> AS a FROM '<glob>' [WHERE ...] TO '<new>'      -- with --scip index.scip
+EXPLAIN [ANALYZE] SELECT ...                                    -- plan, file / row counts, timings
 ```
 
 - **Entities:** categories `call`, `function`, `type`, `variable`, `module`, `import`, or a language kind (`class`, `interface`, `method`, `arrow`, `export`, ...). See [kinds](docs/kinds.md).

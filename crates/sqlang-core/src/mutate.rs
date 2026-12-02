@@ -363,7 +363,9 @@ fn plan_rename(target: &RenameTarget, to: &str, registry: &Registry, opts: &Opti
 /// Dry run of a write statement. `SELECT` is rejected: use `execute`.
 pub fn plan(statement: &Statement, registry: &Registry, opts: &Options) -> Result<Plan, Error> {
     match statement {
-        Statement::Select(_) => Err(Error::Edit("SELECT does not change files; use a query instead".into())),
+        Statement::Select(_) | Statement::Explain { .. } => {
+            Err(Error::Edit("SELECT does not change files (nor EXPLAIN); use a query instead".into()))
+        }
         Statement::Update { target, sets } => plan_update(target, sets, registry, opts),
         Statement::Delete { target } => plan_delete(target, registry, opts),
         Statement::Insert { file, position, values } => plan_insert(file, position, values, registry, opts),

@@ -5,6 +5,7 @@ mod cache;
 mod edit;
 mod mutate;
 mod eval;
+mod explain;
 mod join;
 mod language;
 mod meta;
@@ -27,6 +28,7 @@ pub use node::{Category, CodeNode, LineIndex, Value};
 pub use join::Joined;
 pub use project::{FIELDS, FieldPath, project, project_joined};
 pub use edit::{FileChange, Plan, TextEdit};
+pub use explain::{ScanStats, explain};
 pub use symbols::{ByteOccurrence, Document as SymbolDocument, Encoding as SymbolEncoding, Occurrence, SymbolIndex};
 pub use mutate::plan;
 pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
@@ -49,7 +51,7 @@ pub enum Error {
 
 /// What a SELECT entity matches.
 #[derive(Debug, Clone)]
-enum Entity {
+pub(crate) enum Entity {
     /// Portable categories: `type`, `function`, `functionDefinition`, `*`.
     Categories(Vec<Category>),
     /// One language-specific kind: `struct`, `interface`, `method`.
@@ -132,7 +134,7 @@ enum FileResult {
 
 /// A row's full source is needed only when a filter directly inspects it.
 /// Dynamic keys and comparisons of the whole row conservatively count too.
-fn needs_text(expr: &Expr, alias: &str, member_base: bool) -> bool {
+pub(crate) fn needs_text(expr: &Expr, alias: &str, member_base: bool) -> bool {
     match expr {
         Expr::Literal(_) => false,
         Expr::Ident(name) => name == alias && !member_base,
@@ -190,7 +192,7 @@ fn name_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
 /// Literal names a row must have, from a top-level `x.name = 'lit'` or
 /// `x.name IN (...)` conjunct. `None` = no usable hint. Placeholders like
 /// `<anonymous>` are synthetic (not in the source), so they disable it.
-fn name_needles(expr: &Expr, alias: &str) -> Option<Vec<String>> {
+pub(crate) fn name_needles(expr: &Expr, alias: &str) -> Option<Vec<String>> {
     fn one(e: &Expr, alias: &str, out: &mut Vec<String>) -> bool {
         match e {
             Expr::Binary(BinOp::Or, l, r) => one(l, alias, out) && one(r, alias, out),
@@ -225,6 +227,9 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
     let cached = opts.cache.and_then(|cache| cache.lookup_metadata(lang, file, &md, name_eq));
     let mut source = None;
     let extracted = if let Some(nodes) = cached {
+        if let Some(st) = opts.stats {
+            ScanStats::add(&st.files_cached, 1);
+        }
         Ok(nodes)
     } else {
         let read = match std::fs::read_to_string(file) {
@@ -238,7 +243,13 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
             && let Some(needles) = q.filter.as_ref().and_then(|f| name_needles(f, &q.alias))
             && !needles.iter().any(|n| read.contains(n.as_str()))
         {
+            if let Some(st) = opts.stats {
+                ScanStats::add(&st.files_prefiltered, 1);
+            }
             return FileResult::Rows(Vec::new());
+        }
+        if let Some(st) = opts.stats {
+            ScanStats::add(&st.files_parsed, 1);
         }
         let nodes = match opts.cache {
             Some(cache) => cache.extract(lang, file, &md, &read),
@@ -269,9 +280,15 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
     }
     let mut rows = Vec::new();
     let filter_needs_text = q.filter.as_ref().is_some_and(|expr| needs_text(expr, &q.alias, false));
+    if let Some(st) = opts.stats {
+        ScanStats::add(&st.rows_extracted, nodes.len());
+    }
     for mut node in nodes {
         if !entity.matches(&node) {
             continue;
+        }
+        if let Some(st) = opts.stats {
+            ScanStats::add(&st.rows_entity, 1);
         }
         node.meta = file_meta.clone();
         if let Some((sym, def)) = symbol_at.get(&node.name_span.map_or(node.start, |s| s.0)) {
@@ -292,6 +309,9 @@ fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts:
         if let Err(e) = fill_text_from_file(&mut node, &mut source, file) {
             return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd)));
         }
+        if let Some(st) = opts.stats {
+            ScanStats::add(&st.rows_where, 1);
+        }
         rows.push(node);
         // Per-file cap: rows beyond LIMIT can never be returned.
         if q.order_by.is_none() && q.limit.is_some_and(|l| rows.len() >= l) {
@@ -310,11 +330,13 @@ pub struct Options<'a> {
     /// Semantic index (SCIP): rows get `extra.symbol` / `extra.definition`,
     /// and `RENAME` can rewrite every occurrence of a symbol.
     pub symbols: Option<&'a SymbolIndex>,
+    /// Counters for `EXPLAIN ANALYZE`; `None` costs nothing.
+    pub stats: Option<&'a ScanStats>,
 }
 
 impl<'a> Options<'a> {
     pub fn new(cwd: &'a Path) -> Self {
-        Options { cwd, cache: None, symbols: None }
+        Options { cwd, cache: None, symbols: None, stats: None }
     }
 
     pub fn symbols(mut self, index: &'a SymbolIndex) -> Self {
@@ -351,14 +373,23 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
     }
     let globs = builder.build().map_err(|e| Error::Glob(q.from.join(", "), e.to_string()))?;
 
-    let mut files: Vec<_> = WalkBuilder::new(cwd)
+    let t_walk = std::time::Instant::now();
+    let walked: Vec<_> = WalkBuilder::new(cwd)
         .build()
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
         .map(|e| e.into_path())
-        .filter(|p| p.strip_prefix(cwd).is_ok_and(|rel| globs.is_match(rel)))
         .collect();
+    let n_walked = walked.len();
+    let mut files: Vec<_> = walked.into_iter().filter(|p| p.strip_prefix(cwd).is_ok_and(|rel| globs.is_match(rel))).collect();
     files.sort();
+    if let Some(st) = opts.stats {
+        ScanStats::add(&st.files_walked, n_walked);
+        ScanStats::add(&st.files_matched, files.len());
+        ScanStats::add(&st.files_with_backend, files.iter().filter(|f| registry.for_path(f).is_some()).count());
+        ScanStats::time(&st.walk_ns, t_walk);
+    }
+    let t_scan = std::time::Instant::now();
 
     let mut out = Output { fields: q.fields.clone(), ..Output::default() };
     // Without ORDER BY a LIMIT can stop early, so files go in bounded chunks;
@@ -376,14 +407,28 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
         for res in results {
             match res {
                 FileResult::Rows(rows) => out.rows.extend(rows),
-                FileResult::Warning(w) => out.warnings.push(w),
+                FileResult::Warning(w) => {
+                    if let Some(st) = opts.stats {
+                        ScanStats::add(&st.files_warned, 1);
+                    }
+                    out.warnings.push(w)
+                }
                 FileResult::Error(e) => return Err(e),
             }
         }
         if q.order_by.is_none() && q.limit.is_some_and(|l| out.rows.len() >= l) {
+            if let Some(st) = opts.stats
+                && files.len() > chunk
+            {
+                st.early_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             break;
         }
     }
+    if let Some(st) = opts.stats {
+        ScanStats::time(&st.scan_ns, t_scan);
+    }
+    let t_sort = std::time::Instant::now();
 
     if let Some((expr, dir)) = &q.order_by {
         let mut keyed = out
@@ -402,6 +447,9 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
     }
     if let Some(l) = q.limit {
         out.rows.truncate(l);
+    }
+    if let Some(st) = opts.stats {
+        ScanStats::time(&st.sort_ns, t_sort);
     }
     Ok(out)
 }

@@ -139,6 +139,25 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Statement::Explain { query, analyze } = &statement {
+        let mut opts = Options::new(&cwd);
+        if let Some(ix) = &symbols {
+            opts = opts.symbols(ix);
+        }
+        if let Some(c) = &cache {
+            opts = opts.cache(c);
+        }
+        return match sqlang_core::explain(query, *analyze, &registry(), &opts) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !matches!(statement, Statement::Select(_)) {
         return mutate(&statement, &cwd, &flags, symbols.as_ref());
     }

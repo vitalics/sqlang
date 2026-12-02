@@ -18,6 +18,7 @@ entity: call function type variable module * | kind: {KINDS}
 fields: name kind args generics text path line column endLine endColumn extra.* meta.{size,modified,rights} (default: all but meta). Select few: (path,line) for locations.
 ops: = != < > <= >= LIKE ('%','_') AND OR NOT IS [NOT] NULL; c.args[0]. Call args: literal values, callbacks '<fn>'.
 Glob without '/' matches file name anywhere.
+EXPLAIN [ANALYZE] <SELECT>: plan, actual counts, timings.
 e.g. SELECT call AS c (path,line) FROM '*.ts' WHERE c.name = 'fetch'";
 
 /// `class interface enum typeAlias (type); function arrow method (function); ...`
@@ -110,6 +111,13 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, symbols: 
     if let Some(ix) = &ix {
         opts = opts.symbols(ix);
     }
+    // EXPLAIN [ANALYZE] answers with the plan text instead of rows.
+    if let Ok(sqlang_core::Statement::Explain { query, analyze }) = sqlang_core::parse_statement(sql) {
+        return match sqlang_core::explain(&query, analyze, registry, &opts) {
+            Ok(text) => json!({ "content": [{ "type": "text", "text": text }], "isError": false }),
+            Err(e) => tool_error(&e.to_string()),
+        };
+    }
     let result = execute_with(sql, registry, &opts);
     // The server is long-lived: the cache stays warm in memory between calls,
     // and is persisted so the next session starts warm too.
@@ -146,10 +154,10 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, symbols: 
 const MUTATE_DESCRIPTION: &str = "\
 Edit code with SQL. Dry run (returns a diff) unless apply=true. Refuses edits that would break syntax.
 UPDATE <entity> AS a FROM '<glob>' SET a.name|a.text = '<value>' [WHERE ..] [LIMIT n]
-DELETE <entity> AS a FROM '<glob>' [WHERE ..]  -- removes the whole statement
+DELETE <entity> AS a FROM '<glob>' [WHERE ..]  -- whole statement
 INSERT INTO '<file>' [AT START|AT END|BEFORE (SELECT <entity> AS x WHERE ..)|AFTER (..)] VALUES ('<code>',..)
 UPSERT <entity> INTO '<file>' VALUES ('<code>')  -- replace same kind+name, else append
-RENAME <entity> AS a FROM '<glob>' WHERE .. TO '<new>'  -- every occurrence of that symbol (server needs --scip)
+RENAME <entity> AS a FROM '<glob>' WHERE .. TO '<new>'  -- by symbol (needs --scip)
 Strings support \\n \\t.";
 
 fn mutate_schema() -> Json {

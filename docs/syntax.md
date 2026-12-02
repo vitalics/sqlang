@@ -7,6 +7,8 @@ FROM '<glob>' [, '<glob>' ...]
 [WHERE <expr>]
 [ORDER BY <expr> [ASC | DESC]]
 [LIMIT <n>]
+
+EXPLAIN [ANALYZE] SELECT ...
 ```
 
 Keywords are case-insensitive. A trailing `;` is allowed. `-- comment` runs to end of line. Strings use `'`, `"` or `` ` ``. Escapes: `\n`, `\t`, `\r`, and `\` before any other character takes it literally (`\'`, `\\`).
@@ -99,6 +101,42 @@ SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 1
 ```
 
 Not supported yet: arithmetic (`+`, `-`), `GROUP BY` / `COUNT`, subqueries outside INSERT anchors.
+
+## EXPLAIN and EXPLAIN ANALYZE
+
+`EXPLAIN <SELECT>` shows what the engine will do; `EXPLAIN ANALYZE <SELECT>` also runs the query and reports what happened. Use it when a query is slow or returns nothing.
+
+```
+$ sqlang "EXPLAIN ANALYZE SELECT function AS f (path, line) FROM '*.ts' WHERE f.name = 'normalizePath' LIMIT 1"
+SELECT function AS f
+  entity:    function → categories [function] in every language
+  from:      '*.ts' (file name, any directory) · .gitignore and hidden files skipped
+  prefilter: name in ['normalizePath']: files without any of these are not parsed (js, py, rust, go, csharp)
+  where:     f.name = 'normalizePath'
+  limit:     1; scanning stops once 1 rows are found
+  fields:    (path, line)
+  cache:     off
+  symbols:   off
+actual:
+  files:     2927 walked → 609 matched FROM → 609 with a backend → 452 skipped by prefilter, 60 parsed, 0 from cache, 0 unreadable / unparsable
+  rows:      19086 extracted → 2370 match the entity → 1 pass WHERE → 1 returned
+  early stop: LIMIT reached before all files were scanned
+  time:      walk 76.2 ms · scan 19.0 ms (parallel) · sort 0.0 ms · total 95.4 ms
+```
+
+| Line | Tells you |
+|---|---|
+| `entity` | Categories or the one kind the entity resolved to; for a kind, which languages have it |
+| `from` | How each glob matches (file name anywhere vs path from cwd) |
+| `prefilter` | Whether files are skipped before parsing, or how to enable it |
+| `where` | The filter as parsed (precedence made explicit); whether it reads `text` |
+| `join` / `pushdown` | Hash join or nested loop, and which WHERE parts run while scanning each side |
+| `limit` | Whether scanning stops early or the limit applies after sorting / joining |
+| `actual: files` | Where files were lost: walked → glob → backend → prefilter → parsed / cached / unparsable |
+| `actual: rows` | Where rows were lost: extracted → entity → WHERE → returned |
+| `actual: time` | Directory walk vs parallel scan vs sort; per join step: strategy, sizes, time |
+
+`EXPLAIN` works for SELECT only. To see what a write statement would do, run it without `--write`: the diff is the plan.
 
 ## JOIN
 

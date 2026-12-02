@@ -442,3 +442,20 @@ fn set_local_on_go_and_python_imports_without_alias_is_refused() {
         assert_eq!(std::fs::read_to_string(d.0.join(file)).unwrap(), source);
     }
 }
+
+#[test]
+fn set_local_ignores_alias_letters_inside_as_keyword() {
+    let case = CASES.iter().find(|c| c.lang.id() == "py").unwrap();
+    for (source, alias, expected) in [
+        ("import util as a\n", "a", "import util as renamed\n"),
+        ("import util as s\n", "s", "import util as renamed\n"),
+    ] {
+        let d = Dir::new(case);
+        std::fs::write(d.0.join("a.py"), source).unwrap();
+        let sql = format!("UPDATE import AS i FROM 'a.py' SET i.local = 'renamed' WHERE i.extra.local = '{alias}'");
+        let statement = parse_statement(&sql).unwrap();
+        let planned = plan(&statement, &registry(), &Options::new(&d.0)).unwrap();
+        assert_eq!(planned.edits(), 1);
+        assert_eq!(planned.changes[0].after, expected);
+    }
+}
