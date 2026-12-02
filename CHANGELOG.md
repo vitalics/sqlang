@@ -7,6 +7,7 @@ First version.
 ### Queries
 - `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python, Rust, Go, C# (tree-sitter) and Dockerfiles.
 - Imports in every code backend: one `import` row per name. `name` = what is imported, `extra.local` = the alias, the same in every language.
+- More constructs: Python decorators / `async` / base classes, Go struct fields and interface methods, Rust `macro_rules!`, C# events, indexers, operators and destructors.
 - Test detection (`extra.test`): Rust `#[test]`, Go `TestX` in `_test.go`, C# `[Fact]` / `[Test]` / ..., Python `def test_*`.
 - Portable categories (`call`, `function`, `type`, `variable`, `module`, `import`) and language kinds (`class`, `interface`, `method`, `arrow`, `import`, `export`, ...).
 - Fields: positions (`path:line:col`), `args` (callbacks as `<fn>`), `generics`, `extra.*`, file `meta.*`; field lists with index segments (`args[0]`).

@@ -15,13 +15,14 @@ pub struct Go;
 const KINDS: &[KindDef] = &[
     KindDef::new("call", Category::Call, "call expression: f(x), pkg.F(x), v.M(x)"),
     KindDef::new("function", Category::Function, "func declaration"),
-    KindDef::new("method", Category::Function, "func with a receiver: func (r T) M()"),
+    KindDef::new("method", Category::Function, "func with a receiver, or an interface method (extra.interface)"),
     KindDef::new("lambda", Category::Function, "func literal"),
     KindDef::new("struct", Category::Type, "type X struct {..}"),
     KindDef::new("interface", Category::Type, "type X interface {..}"),
     KindDef::new("typeAlias", Category::Type, "type X = Y"),
     KindDef::new("definedType", Category::Type, "type X Y (new named type)"),
     KindDef::new("variable", Category::Variable, "var x / x := .."),
+    KindDef::new("field", Category::Variable, "struct field; extra.struct, extra.type, extra.tag"),
     KindDef::new("constant", Category::Variable, "const x = .."),
     KindDef::new("package", Category::Module, "package clause"),
     KindDef::new("import", Category::Import, "one import spec; name = alias or last path segment"),
@@ -93,8 +94,15 @@ fn span(n: Node<'_>) -> (usize, usize) {
     (n.start_byte(), n.end_byte())
 }
 
+/// Strip one pair of `"` or `` ` `` delimiters (not every quote: struct tags
+/// like `json:"name"` end with a quote inside the raw string).
 fn unquote(s: &str) -> String {
-    s.trim_matches(|c| c == '"' || c == '`').to_owned()
+    for q in ['"', '`'] {
+        if let Some(inner) = s.strip_prefix(q).and_then(|r| r.strip_suffix(q)) {
+            return inner.to_owned();
+        }
+    }
+    s.to_owned()
 }
 
 fn literal(src: &str, n: Node<'_>) -> Value {
@@ -318,6 +326,58 @@ impl Out<'_> {
         self.push(r);
     }
 
+    /// Name of the `type X ...` that owns a struct / interface body node.
+    fn owner_type(&self, body: Node<'_>) -> Option<String> {
+        let mut p = body.parent();
+        while let Some(n) = p {
+            if matches!(n.kind(), "type_spec" | "type_alias") {
+                return n.child_by_field_name("name").map(|c| slice(self.src, c).to_owned());
+            }
+            p = n.parent();
+        }
+        None
+    }
+
+    /// `A, B int `json:"a"``: one row per name; deletable when alone.
+    fn struct_field(&mut self, n: Node<'_>) {
+        let mut cursor = n.walk();
+        let names: Vec<_> = n.children_by_field_name("name", &mut cursor).collect();
+        let owner = self.owner_type(n);
+        let single = names.len() == 1;
+        for name in names {
+            let mut r = self.row("field", n, Some(name));
+            if single {
+                r.stmt_span = Some(span(n));
+            }
+            if let Some(t) = n.child_by_field_name("type") {
+                r.extra.insert("type".into(), Value::Str(slice(self.src, t).to_owned()));
+            }
+            if let Some(tag) = n.child_by_field_name("tag") {
+                r.extra.insert("tag".into(), Value::Str(unquote(slice(self.src, tag))));
+            }
+            if let Some(o) = &owner {
+                r.extra.insert("struct".into(), Value::Str(o.clone()));
+            }
+            if r.name.starts_with(char::is_uppercase) {
+                r.extra.insert("exported".into(), Value::Bool(true));
+            }
+            self.push(r);
+        }
+    }
+
+    fn interface_method(&mut self, n: Node<'_>) {
+        let mut r = self.row("method", n, n.child_by_field_name("name"));
+        r.stmt_span = Some(span(n));
+        r.args = self.params(n);
+        if let Some(res) = n.child_by_field_name("result") {
+            r.extra.insert("returns".into(), Value::Str(slice(self.src, res).to_owned()));
+        }
+        if let Some(o) = self.owner_type(n) {
+            r.extra.insert("interface".into(), Value::Str(o));
+        }
+        self.push(r);
+    }
+
     fn import(&mut self, n: Node<'_>) {
         let Some(path) = n.child_by_field_name("path") else { return };
         let full = unquote(slice(self.src, path));
@@ -366,6 +426,9 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
             // it is almost always a call of a generic function.
             "type_conversion_expression" => out.generic_call(n),
             "import_spec" => out.import(n),
+            // Struct fields only (embedded fields have no name and are skipped).
+            "field_declaration" if n.parent().is_some_and(|p| p.kind() == "field_declaration_list") => out.struct_field(n),
+            "method_elem" => out.interface_method(n),
             "package_clause" => {
                 let name = named(n).into_iter().next();
                 let mut r = out.row("package", n, name);

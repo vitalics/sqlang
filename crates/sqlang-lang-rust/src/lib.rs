@@ -18,6 +18,7 @@ const KINDS: &[KindDef] = &[
     KindDef::new("function", Category::Function, "fn item outside impl / trait"),
     KindDef::new("method", Category::Function, "fn inside impl or trait (incl. signatures)"),
     KindDef::new("closure", Category::Function, "closure: |x| .."),
+    KindDef::new("macroDef", Category::Function, "macro_rules! definition; args = rule patterns"),
     KindDef::new("struct", Category::Type, "struct"),
     KindDef::new("enum", Category::Type, "enum"),
     KindDef::new("union", Category::Type, "union"),
@@ -478,6 +479,16 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
                 out.push(r);
             }
             "impl_item" => out.impl_block(n),
+            "macro_definition" => {
+                let mut r = out.item("macroDef", n);
+                r.args = named_children(n)
+                    .into_iter()
+                    .filter(|c| c.kind() == "macro_rule")
+                    .filter_map(|c| c.child_by_field_name("left"))
+                    .map(|l| Value::Str(slice(source, l).to_owned()))
+                    .collect();
+                out.push(r);
+            }
             "const_item" => out.binding("constant", n, "name"),
             "static_item" => out.binding("static", n, "name"),
             "let_declaration" => out.binding("variable", n, "pattern"),

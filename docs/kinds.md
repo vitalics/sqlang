@@ -61,6 +61,11 @@ and `instruction` (call) kinds.
 | `typeAlias` | type | `type X =` | `type X =` | `type X =` | `using X =` | | `type X =` |
 | `definedType` (Go) | type | | | `type X int` | | | |
 | `property` (C#) | variable | | | | `int X { get; }` | | |
+| `event` (C#) | variable | | | | `event EventHandler E` | | |
+| `indexer` (C#) | function | | | | `this[int i]`, name `this` | | |
+| `operator` (C#) | function | | | | `operator +`, `implicit operator T` | | |
+| `destructor` (C#) | function | | | | `~T()` | | |
+| `macroDef` (Rust) | function | | `macro_rules! m`, args = rule patterns | | | | |
 | `delegate` (C#) | type | | | | `delegate void F()` | | |
 | `variable` | variable | `const` / `let` / `var` | `let` | `var`, `:=` | local | local | assignment |
 | `constant` | variable | | `const` | `const` | `const` | | |
@@ -122,7 +127,9 @@ Empty `generics` is omitted from output.
 | `extra.exported` | functions, types | Name starts with an upper-case letter |
 | `extra.test` | `function` | `TestX` / `BenchmarkX` / `FuzzX` / `ExampleX` in `*_test.go` |
 | `extra.method` | `call` | Selector field: `Println` in `fmt.Println(x)` |
-| `extra.path` | `import` | Import path; `name` is the alias or the last path segment |
+| `extra.path` | `import` | Import path; `name` is the last path segment, `extra.local` the alias |
+| `extra.struct` / `extra.type` / `extra.tag` | `field` | Owning struct, field type, struct tag (`json:"name"`) |
+| `extra.interface` | `method` | Owning interface, for interface method declarations |
 
 `G[int](x)` parses as a conversion to a generic type in Go's grammar; it is reported as a `call` because that is what it almost always is. `string(x)` and other conversions show up as calls too.
 
@@ -139,3 +146,17 @@ Empty `generics` is omitted from output.
 | `extra.path` / `extra.global` / `extra.static` | `import` | `using` target and flags |
 
 Attributes are part of a declaration's span, so DELETE removes `[Fact]` together with the method.
+
+## Python specifics
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.decorators` | `function`, `method`, `class` | Without `@`: `["pytest.mark.slow", "app.get(\"/u\")"]` |
+| `extra.async` | `function`, `method` | `async def` |
+| `extra.returns` | `function`, `method` | Return annotation |
+| `extra.extends` | `class` | Base classes (keyword arguments such as `metaclass=` are left out) |
+| `extra.test` | `function`, `method` | Name starts with `test` (pytest, unittest) |
+| `extra.method` | `call` | Attribute name: `get` in `client.get(url)` |
+| `extra.local` / `extra.module` / `extra.from` | `import` | Alias, `from` module, `from`-import flag |
+
+DELETE on a decorated definition removes its decorators too.

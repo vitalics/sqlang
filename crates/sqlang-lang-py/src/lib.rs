@@ -228,6 +228,40 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
             {
                 extra.insert("test".to_owned(), Value::Bool(true));
             }
+            if matches!(kind, "function" | "method" | "class") {
+                // `@app.get("/")`, `@pytest.mark.slow` → ["app.get(\"/\")", "pytest.mark.slow"]
+                if let Some(p) = node.parent().filter(|p| p.kind() == "decorated_definition") {
+                    let decorators: Vec<Value> = children(p)
+                        .into_iter()
+                        .filter(|d| d.kind() == "decorator")
+                        .map(|d| Value::from(slice(source, d).trim_start_matches('@').trim()))
+                        .collect();
+                    if !decorators.is_empty() {
+                        extra.insert("decorators".to_owned(), Value::List(decorators));
+                    }
+                }
+            }
+            if matches!(kind, "function" | "method") {
+                let mut c = node.walk();
+                if node.children(&mut c).any(|k| k.kind() == "async") {
+                    extra.insert("async".to_owned(), Value::Bool(true));
+                }
+                if let Some(r) = node.child_by_field_name("return_type") {
+                    extra.insert("returns".to_owned(), Value::from(slice(source, r)));
+                }
+            }
+            if kind == "class"
+                && let Some(sup) = node.child_by_field_name("superclasses")
+            {
+                let bases: Vec<Value> = children(sup)
+                    .into_iter()
+                    .filter(|b| b.kind() != "keyword_argument") // metaclass=...
+                    .map(|b| Value::from(slice(source, b)))
+                    .collect();
+                if !bases.is_empty() {
+                    extra.insert("extends".to_owned(), Value::List(bases));
+                }
+            }
             let start = node.start_byte();
             let end = node.end_byte();
             let (line, column) = lines.position(start);

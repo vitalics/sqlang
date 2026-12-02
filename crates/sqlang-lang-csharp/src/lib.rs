@@ -18,6 +18,9 @@ const KINDS: &[KindDef] = &[
     KindDef::new("method", Category::Function, "method declaration"),
     KindDef::new("constructor", Category::Function, "constructor"),
     KindDef::new("lambda", Category::Function, "lambda: x => .."),
+    KindDef::new("destructor", Category::Function, "finalizer: ~T()"),
+    KindDef::new("operator", Category::Function, "operator + / implicit / explicit; name = 'operator +'"),
+    KindDef::new("indexer", Category::Function, "indexer: this[int i]; name = 'this'"),
     KindDef::new("class", Category::Type, "class"),
     KindDef::new("struct", Category::Type, "struct"),
     KindDef::new("interface", Category::Type, "interface"),
@@ -27,6 +30,7 @@ const KINDS: &[KindDef] = &[
     KindDef::new("variable", Category::Variable, "local variable"),
     KindDef::new("field", Category::Variable, "field"),
     KindDef::new("property", Category::Variable, "property"),
+    KindDef::new("event", Category::Variable, "event field or event with accessors"),
     KindDef::new("namespace", Category::Module, "namespace (block or file-scoped)"),
     KindDef::new("import", Category::Import, "using directive; name = namespace or alias"),
 ];
@@ -360,6 +364,40 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
                 if let Some(p) = n.child_by_field_name("parameters") {
                     r.args = vec![Value::Str(slice(source, p).to_owned())];
                 }
+                out.push(r);
+            }
+            "destructor_declaration" => out.callable("destructor", n),
+            "operator_declaration" | "conversion_operator_declaration" => {
+                let mut r = out.decl("operator", n);
+                // `operator +`, `implicit operator Money`: no identifier to rename.
+                let op = n.child_by_field_name("operator").map(|o| slice(source, o).to_owned());
+                r.name = match op {
+                    Some(op) => format!("operator {op}"),
+                    None => {
+                        let head = slice(source, n).split('(').next().unwrap_or("").to_owned();
+                        let words: Vec<&str> = head.split_whitespace().collect();
+                        let i = words.iter().position(|w| *w == "implicit" || *w == "explicit").unwrap_or(0);
+                        words[i..].join(" ")
+                    }
+                };
+                r.name_span = None;
+                if let Some(p) = n.child_by_field_name("parameters") {
+                    r.args = named(p).into_iter().filter(|c| c.kind() == "parameter").map(|c| Value::Str(slice(source, c).to_owned())).collect();
+                }
+                out.push(r);
+            }
+            "indexer_declaration" => {
+                let mut r = out.decl("indexer", n);
+                r.name = "this".into();
+                r.name_span = None;
+                if let Some(p) = n.child_by_field_name("parameters") {
+                    r.args = named(p).into_iter().filter(|c| c.kind() == "parameter").map(|c| Value::Str(slice(source, c).to_owned())).collect();
+                }
+                out.push(r);
+            }
+            "event_field_declaration" => out.declarators("event", n),
+            "event_declaration" => {
+                let r = out.decl("event", n);
                 out.push(r);
             }
             "property_declaration" => {
