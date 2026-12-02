@@ -8,3 +8,7 @@ license.workspace = true
 sqlang-core.workspace = true
 tree-sitter = "0.25"
 tree-sitter-rust = "0.24"
+
+[[bench]]
+name = "traversal"
+harness = false
