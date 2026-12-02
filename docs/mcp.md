@@ -21,7 +21,7 @@ Other clients (JSON config):
 }
 ```
 
-The server searches its working directory unless a call passes `cwd`. `sqlang mcp --scip index.scip` loads a semantic index for `RENAME` and `extra.symbol`; the server reloads it whenever the file changes, so an agent can re-run the indexer after editing. `sqlang mcp --cache` keeps parsed rows in memory between calls and persists them ([cache.md](cache.md)).
+The server searches its working directory unless a call passes `cwd`. `sqlang mcp --index` uses the name index ([index.md](index.md)) and reloads it when `sqlang index` rewrites it. `sqlang mcp --scip index.scip` loads a semantic index for `RENAME` and `extra.symbol`; the server reloads it whenever the file changes, so an agent can re-run the indexer after editing. `sqlang mcp --cache` keeps parsed rows in memory between calls and persists them ([cache.md](cache.md)).
 
 ## Tool: `query`
 

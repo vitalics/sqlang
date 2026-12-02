@@ -89,6 +89,7 @@ sqlang "SELECT function AS f (path, line, name) FROM 'src/**/*.rs' WHERE f.extra
 | [Kinds](docs/kinds.md) | Categories vs language kinds, cross-language naming, generics |
 | [Fields](docs/fields.md) | Row fields, `args` conventions, metadata, field selection |
 | [MCP](docs/mcp.md) | Agent setup, `query` and `mutate`, compact output |
+| [Index](docs/index.md) | `sqlang index` + `--index`: 2.8× faster name queries on a 4.4k-file C# repo |
 | [Cache](docs/cache.md) | `--cache` like eslint, when it helps (measured) |
 | [Languages](docs/languages.md) | Architecture, adding a language backend |
 | [Benchmark](docs/benchmark.md) | Token measurements and reproduction |

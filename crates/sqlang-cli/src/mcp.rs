@@ -85,7 +85,42 @@ impl Symbols {
     }
 }
 
-fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, symbols: &Symbols) -> Json {
+/// The name index named by `sqlang mcp --index`, reloaded when the file changes.
+pub struct Names {
+    path: Option<PathBuf>,
+    loaded: std::cell::RefCell<Option<(std::time::SystemTime, std::rc::Rc<sqlang_core::NameIndex>)>>,
+}
+
+impl Names {
+    pub fn new(path: Option<PathBuf>) -> Names {
+        Names { path, loaded: Default::default() }
+    }
+
+    fn get(&self) -> Result<Option<std::rc::Rc<sqlang_core::NameIndex>>, String> {
+        let Some(path) = &self.path else { return Ok(None) };
+        let mtime = std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .map_err(|e| format!("{}: {e} (build it with `sqlang index`)", path.display()))?;
+        let mut slot = self.loaded.borrow_mut();
+        if let Some((t, ix)) = slot.as_ref()
+            && *t == mtime
+        {
+            return Ok(Some(ix.clone()));
+        }
+        let ix = std::rc::Rc::new(sqlang_core::NameIndex::load(path)?);
+        *slot = Some((mtime, ix.clone()));
+        Ok(Some(ix))
+    }
+}
+
+/// Optional indexes for one tool call.
+pub struct Indexes<'a> {
+    pub symbols: &'a Symbols,
+    pub names: &'a Names,
+}
+
+fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Indexes) -> Json {
+    let symbols = ixs.symbols;
     let Some(sql) = args.get("sql").and_then(Json::as_str) else {
         return tool_error("missing required argument 'sql'");
     };
@@ -104,12 +139,19 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, symbols: 
         Ok(ix) => ix,
         Err(e) => return tool_error(&e),
     };
+    let names = match ixs.names.get() {
+        Ok(n) => n,
+        Err(e) => return tool_error(&e),
+    };
     let mut opts = Options::new(&cwd);
     if let Some(c) = cache {
         opts = opts.cache(c);
     }
     if let Some(ix) = &ix {
         opts = opts.symbols(ix);
+    }
+    if let Some(n) = &names {
+        opts = opts.index(n);
     }
     // EXPLAIN [ANALYZE] answers with the plan text instead of rows.
     if let Ok(sqlang_core::Statement::Explain { query, analyze }) = sqlang_core::parse_statement(sql) {
@@ -179,7 +221,8 @@ fn mutate_schema() -> Json {
     })
 }
 
-fn call_mutate(args: &Json, registry: &Registry, symbols: &Symbols) -> Json {
+fn call_mutate(args: &Json, registry: &Registry, ixs: &Indexes) -> Json {
+    let symbols = ixs.symbols;
     let Some(sql) = args.get("sql").and_then(Json::as_str) else {
         return tool_error("missing required argument 'sql'");
     };
@@ -197,9 +240,16 @@ fn call_mutate(args: &Json, registry: &Registry, symbols: &Symbols) -> Json {
         Ok(ix) => ix,
         Err(e) => return tool_error(&e),
     };
+    let names = match ixs.names.get() {
+        Ok(n) => n,
+        Err(e) => return tool_error(&e),
+    };
     let mut opts = Options::new(&cwd);
     if let Some(ix) = &ix {
         opts = opts.symbols(ix);
+    }
+    if let Some(n) = &names {
+        opts = opts.index(n);
     }
     let plan = match sqlang_core::plan(&statement, registry, &opts) {
         Ok(p) => p,
@@ -238,7 +288,7 @@ fn tool_error(msg: &str) -> Json {
     json!({ "content": [{ "type": "text", "text": msg }], "isError": true })
 }
 
-fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>, symbols: &Symbols) -> Option<Json> {
+fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Indexes) -> Option<Json> {
     let id = req.get("id")?.clone(); // notifications have no id → no response
     let method = req.get("method").and_then(Json::as_str).unwrap_or("");
     let params = req.get("params").cloned().unwrap_or(Json::Null);
@@ -258,8 +308,8 @@ fn handle(req: &Json, registry: &Registry, cache: Option<&Cache>, symbols: &Symb
         "ping" => json!({}),
         "tools/list" => json!({ "tools": [tool_schema(registry), mutate_schema()] }),
         "tools/call" => match params.get("name").and_then(Json::as_str) {
-            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache, symbols),
-            Some("mutate") => call_mutate(params.get("arguments").unwrap_or(&Json::Null), registry, symbols),
+            Some("query") => call_query(params.get("arguments").unwrap_or(&Json::Null), registry, cache, ixs),
+            Some("mutate") => call_mutate(params.get("arguments").unwrap_or(&Json::Null), registry, ixs),
             other => {
                 return Some(rpc_error(id, -32602, &format!("unknown tool {other:?}")));
             }
@@ -273,8 +323,10 @@ fn rpc_error(id: Json, code: i64, message: &str) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
-pub fn serve(registry: &Registry, cache: Option<&Cache>, scip: Option<PathBuf>) -> std::io::Result<()> {
+pub fn serve(registry: &Registry, cache: Option<&Cache>, scip: Option<PathBuf>, index: Option<PathBuf>) -> std::io::Result<()> {
     let symbols = Symbols::new(scip);
+    let names = Names::new(index);
+    let ixs = Indexes { symbols: &symbols, names: &names };
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout().lock();
     for line in stdin.lock().lines() {
@@ -283,7 +335,7 @@ pub fn serve(registry: &Registry, cache: Option<&Cache>, scip: Option<PathBuf>) 
             continue;
         }
         let response = match serde_json::from_str::<Json>(&line) {
-            Ok(req) => handle(&req, registry, cache, &symbols),
+            Ok(req) => handle(&req, registry, cache, &ixs),
             Err(e) => Some(rpc_error(Json::Null, -32700, &format!("parse error: {e}"))),
         };
         if let Some(resp) = response {

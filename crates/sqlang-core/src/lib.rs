@@ -6,6 +6,7 @@ mod edit;
 mod mutate;
 mod eval;
 mod explain;
+mod index;
 mod join;
 mod language;
 mod meta;
@@ -30,6 +31,7 @@ pub use project::{FIELDS, FieldPath, project, project_joined};
 pub use edit::{FileChange, Plan, TextEdit};
 pub use explain::{ScanStats, explain};
 pub use walk::WalkMemo;
+pub use index::{BuildStats as IndexBuildStats, DEFAULT_LOCATION as DEFAULT_INDEX_LOCATION, NameIndex};
 pub use symbols::{ByteOccurrence, Document as SymbolDocument, Encoding as SymbolEncoding, Occurrence, SymbolIndex};
 pub use mutate::plan;
 pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
@@ -193,11 +195,29 @@ fn name_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
 /// Literal names a row must have, from a top-level `x.name = 'lit'` or
 /// `x.name IN (...)` conjunct. `None` = no usable hint. Placeholders like
 /// `<anonymous>` are synthetic (not in the source), so they disable it.
+/// `x.extra.method = 'lit'`: the method segment is sliced from the source
+/// too, so it can drive the prefilter and the name index like `name`.
+fn method_eq_hint<'a>(expr: &'a Expr, alias: &str) -> Option<&'a str> {
+    let Expr::Binary(BinOp::Eq, left, right) = expr else { return None };
+    let is_method = |e: &Expr| {
+        matches!(e, Expr::Member(obj, key)
+            if matches!(key.as_ref(), Expr::Literal(Value::Str(k)) if k == "method")
+            && matches!(obj.as_ref(), Expr::Member(o2, k2)
+                if matches!(o2.as_ref(), Expr::Ident(id) if id == alias)
+                && matches!(k2.as_ref(), Expr::Literal(Value::Str(k)) if k == "extra")))
+    };
+    match (left.as_ref(), right.as_ref()) {
+        (a, Expr::Literal(Value::Str(v))) if is_method(a) => Some(v),
+        (Expr::Literal(Value::Str(v)), a) if is_method(a) => Some(v),
+        _ => None,
+    }
+}
+
 pub(crate) fn name_needles(expr: &Expr, alias: &str) -> Option<Vec<String>> {
     fn one(e: &Expr, alias: &str, out: &mut Vec<String>) -> bool {
         match e {
             Expr::Binary(BinOp::Or, l, r) => one(l, alias, out) && one(r, alias, out),
-            e => match name_eq_hint(e, alias) {
+            e => match name_eq_hint(e, alias).or_else(|| method_eq_hint(e, alias)) {
                 Some(v) if !v.is_empty() && !v.starts_with('<') => {
                     out.push(v.to_owned());
                     true
@@ -218,11 +238,27 @@ fn rel(file: &Path, cwd: &Path) -> String {
     file.strip_prefix(cwd).unwrap_or(file).display().to_string()
 }
 
-fn scan_file(q: &Query, entity: &Entity, lang: &dyn Language, file: &Path, opts: &Options) -> FileResult {
+fn scan_file(
+    q: &Query,
+    entity: &Entity,
+    lang: &dyn Language,
+    file: &Path,
+    opts: &Options,
+    candidates: Option<&std::collections::HashSet<u32>>,
+) -> FileResult {
     let md = match std::fs::metadata(file) {
         Ok(md) => md,
         Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
+    // Name index: an unchanged file without any wanted name is not even read.
+    if let (Some(ix), Some(cand)) = (opts.index, candidates)
+        && ix.can_skip(file.strip_prefix(opts.cwd).unwrap_or(file), &md, lang, cand)
+    {
+        if let Some(st) = opts.stats {
+            ScanStats::add(&st.files_index_skipped, 1);
+        }
+        return FileResult::Rows(Vec::new());
+    }
     let file_meta = meta::file_meta(file, opts.cwd, &md);
     let name_eq = q.filter.as_ref().and_then(|expr| name_eq_hint(expr, &q.alias));
     let cached = opts.cache.and_then(|cache| cache.lookup_metadata(lang, file, &md, name_eq));
@@ -335,11 +371,18 @@ pub struct Options<'a> {
     pub stats: Option<&'a ScanStats>,
     /// Shared directory listings, so JOIN sides walk the tree once.
     pub walked: Option<&'a WalkMemo>,
+    /// Persistent name index: name queries skip unchanged files without reading them.
+    pub index: Option<&'a NameIndex>,
 }
 
 impl<'a> Options<'a> {
     pub fn new(cwd: &'a Path) -> Self {
-        Options { cwd, cache: None, symbols: None, stats: None, walked: None }
+        Options { cwd, cache: None, symbols: None, stats: None, walked: None, index: None }
+    }
+
+    pub fn index(mut self, index: &'a NameIndex) -> Self {
+        self.index = Some(index);
+        self
     }
 
     pub fn symbols(mut self, index: &'a SymbolIndex) -> Self {
@@ -387,6 +430,9 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
         ScanStats::time(&st.walk_ns, t_walk);
     }
     let t_scan = std::time::Instant::now();
+    let candidates = opts
+        .index
+        .and_then(|ix| q.filter.as_ref().and_then(|f| name_needles(f, &q.alias)).map(|n| ix.candidates(&n)));
 
     let mut out = Output { fields: q.fields.clone(), ..Output::default() };
     // Without ORDER BY a LIMIT can stop early, so files go in bounded chunks;
@@ -399,7 +445,7 @@ pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Err
         // `collect` on an indexed parallel iterator keeps file order.
         let results: Vec<FileResult> = batch
             .par_iter()
-            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, &entity, lang, file, opts)))
+            .filter_map(|file| registry.for_path(file).map(|lang| scan_file(q, &entity, lang, file, opts, candidates.as_ref())))
             .collect();
         for res in results {
             match res {

@@ -18,6 +18,7 @@ pub struct ScanStats {
     pub files_matched: AtomicUsize,
     pub files_with_backend: AtomicUsize,
     pub files_prefiltered: AtomicUsize,
+    pub files_index_skipped: AtomicUsize,
     pub files_parsed: AtomicUsize,
     pub files_cached: AtomicUsize,
     pub files_warned: AtomicUsize,
@@ -202,6 +203,17 @@ fn plan(q: &Query, registry: &Registry, opts: &Options) -> Result<String, Error>
     );
     writeln!(w, "  fields:    {fields}").ok();
     writeln!(w, "  cache:     {}", if opts.cache.is_some() { "on" } else { "off" }).ok();
+    let uses_index = q.joins.is_empty() && q.filter.as_ref().and_then(|f| crate::name_needles(f, &q.alias)).is_some();
+    writeln!(
+        w,
+        "  index:     {}",
+        match (opts.index, uses_index) {
+            (None, _) => "off".to_owned(),
+            (Some(ix), true) => format!("{} files indexed; unchanged files without the name are skipped unread", ix.len()),
+            (Some(ix), false) => format!("{} files indexed, not used: no name / extra.method equality in WHERE", ix.len()),
+        }
+    )
+    .ok();
     writeln!(
         w,
         "  symbols:   {}",
@@ -228,10 +240,11 @@ pub fn explain(q: &Query, analyze: bool, registry: &Registry, opts: &Options) ->
     writeln!(w, "actual{side_note}:").ok();
     writeln!(
         w,
-        "  files:     {} walked → {} matched FROM → {} with a backend → {} skipped by prefilter, {} parsed, {} from cache, {} unreadable / unparsable",
+        "  files:     {} walked → {} matched FROM → {} with a backend → {} skipped by index (not read), {} skipped by prefilter, {} parsed, {} from cache, {} unreadable / unparsable",
         n(&stats.files_walked),
         n(&stats.files_matched),
         n(&stats.files_with_backend),
+        n(&stats.files_index_skipped),
         n(&stats.files_prefiltered),
         n(&stats.files_parsed),
         n(&stats.files_cached),

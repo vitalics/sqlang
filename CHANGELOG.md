@@ -28,6 +28,7 @@ First version.
 - Token benchmark on random targets: `bench/bench_repo.py`.
 
 ### Performance
+- Persistent name index (`sqlang index`, `--index`): name / `extra.method` queries skip unchanged files without reading them; stale or new files are scanned as usual. C# 4.4k files: 230 → 83 ms.
 - Parallel directory walk limited to each glob's literal prefix (`src/**/*.ts` walks `src/` only); JOIN sides share one walk. vite: 2.3× faster on a subdirectory glob, −21% on `'*.ts'`, −28% on a JOIN.
 - Parallel parsing (rayon); `LIMIT` stops early; files that cannot match `WHERE x.name = ...` are not parsed.
 - Opt-in `--cache` (eslint-style, `metadata` / `content` strategies).

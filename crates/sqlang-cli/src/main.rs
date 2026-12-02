@@ -27,12 +27,15 @@ fn registry() -> Registry {
 const USAGE: &str = "\
 Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' LIMIT 1\"
        sqlang mcp [cache flags]   # MCP server over stdio
+       sqlang index [--index-location <path>]   # build the name index
 
 Flags:
   --json                      JSON rows (field list applies)
   --compact                   token-lean text: table, or blocks when text is selected
   --stats                     print cache hits / misses to stderr
   --scip <index.scip>         semantic index: extra.symbol on rows, RENAME ... TO
+  --index                     use the name index (.sqlangindex): name queries skip unchanged files unread
+  --index-location <path>     index file (implies --index); build it with `sqlang index`
   --write                     apply UPDATE / DELETE / INSERT / UPSERT (default: dry run, prints a diff)
 Cache (like eslint --cache):
   --cache                     reuse rows of unchanged files
@@ -46,6 +49,8 @@ pub struct Flags {
     pub compact: bool,
     pub stats: bool,
     pub scip: Option<PathBuf>,
+    pub index: bool,
+    pub index_location: Option<PathBuf>,
     pub write: bool,
     pub cache: bool,
     pub cache_location: Option<PathBuf>,
@@ -62,6 +67,11 @@ impl Flags {
                 "--json" => f.json = true,
                 "--compact" => f.compact = true,
                 "--stats" => f.stats = true,
+                "--index" => f.index = true,
+                "--index-location" => {
+                    f.index = true;
+                    f.index_location = Some(it.next().ok_or("--index-location needs a path")?.into());
+                }
                 "--scip" => f.scip = Some(it.next().ok_or("--scip needs a path to index.scip")?.into()),
                 "--write" => f.write = true,
                 "--cache" => f.cache = true,
@@ -94,7 +104,8 @@ impl Flags {
 fn main() -> ExitCode {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let is_mcp = args.first().is_some_and(|a| a == "mcp");
-    if is_mcp {
+    let is_index = args.first().is_some_and(|a| a == "index");
+    if is_mcp || is_index {
         args.remove(0);
     }
     let flags = match Flags::parse(args) {
@@ -106,6 +117,31 @@ fn main() -> ExitCode {
     };
     let cwd = std::env::current_dir().expect("cwd");
     let cache = flags.load_cache(&cwd);
+    let index_path = cwd.join(flags.index_location.clone().unwrap_or_else(|| sqlang_core::DEFAULT_INDEX_LOCATION.into()));
+    if is_index {
+        let (ix, st) = sqlang_core::NameIndex::build(&cwd, &registry());
+        if let Err(e) = ix.save(&index_path) {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        eprintln!(
+            "indexed {} files ({} names{}) in {:.0} ms → {}",
+            st.files,
+            st.keys,
+            if st.failed > 0 { format!(", {} unparsable files left out", st.failed) } else { String::new() },
+            st.ms,
+            index_path.display()
+        );
+        return ExitCode::SUCCESS;
+    }
+    let names = match flags.index.then(|| sqlang_core::NameIndex::load(&index_path)).filter(|_| !is_mcp) {
+        Some(Ok(ix)) => Some(ix),
+        Some(Err(e)) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+        None => None,
+    };
     let symbols = match flags.scip.as_ref().filter(|_| !is_mcp).map(|p| sqlang_scip::load(&cwd.join(p))) {
         Some(Ok(ix)) => Some(ix),
         Some(Err(e)) => {
@@ -116,7 +152,7 @@ fn main() -> ExitCode {
     };
 
     if is_mcp {
-        return match mcp::serve(&registry(), cache.as_ref(), flags.scip.as_ref().map(|p| cwd.join(p))) {
+        return match mcp::serve(&registry(), cache.as_ref(), flags.scip.as_ref().map(|p| cwd.join(p)), flags.index.then_some(index_path)) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("mcp: {e}");
@@ -141,6 +177,9 @@ fn main() -> ExitCode {
     };
     if let Statement::Explain { query, analyze } = &statement {
         let mut opts = Options::new(&cwd);
+        if let Some(ix) = &names {
+            opts = opts.index(ix);
+        }
         if let Some(ix) = &symbols {
             opts = opts.symbols(ix);
         }
@@ -159,10 +198,13 @@ fn main() -> ExitCode {
         };
     }
     if !matches!(statement, Statement::Select(_)) {
-        return mutate(&statement, &cwd, &flags, symbols.as_ref());
+        return mutate(&statement, &cwd, &flags, symbols.as_ref(), names.as_ref());
     }
 
     let mut opts = Options::new(&cwd);
+    if let Some(ix) = &names {
+        opts = opts.index(ix);
+    }
     if let Some(ix) = &symbols {
         opts = opts.symbols(ix);
     }
@@ -237,10 +279,19 @@ fn main() -> ExitCode {
 }
 
 /// Write statements: print the diff; apply only with `--write`.
-fn mutate(statement: &Statement, cwd: &std::path::Path, flags: &Flags, symbols: Option<&sqlang_core::SymbolIndex>) -> ExitCode {
+fn mutate(
+    statement: &Statement,
+    cwd: &std::path::Path,
+    flags: &Flags,
+    symbols: Option<&sqlang_core::SymbolIndex>,
+    names: Option<&sqlang_core::NameIndex>,
+) -> ExitCode {
     let mut opts = Options::new(cwd);
     if let Some(ix) = symbols {
         opts = opts.symbols(ix);
+    }
+    if let Some(ix) = names {
+        opts = opts.index(ix);
     }
     let plan = match sqlang_core::plan(statement, &registry(), &opts) {
         Ok(p) => p,
