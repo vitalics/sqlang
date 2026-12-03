@@ -47,6 +47,69 @@ fn local_span(n: &CodeNode, src: &str) -> Option<(usize, usize)> {
     None
 }
 
+/// Byte range of argument / parameter `i` of a row, found in its text: the
+/// first `(` after the name, split at top-level commas (nesting and string
+/// literals respected). Refuses unless the piece count equals what the
+/// backend reported in `args` (catches trailing lambdas, macro syntax, ...).
+fn arg_span(n: &CodeNode, src: &str, i: usize) -> Result<(usize, usize), String> {
+    let from = n.name_span.map_or(n.start, |(_, e)| if e >= n.start && e <= n.end { e } else { n.start });
+    let body = src.get(from..n.end).ok_or("node outside the file")?;
+    let open = body.find('(').ok_or("no argument list in the source")? + from;
+    let bytes = src.as_bytes();
+    let mut pieces: Vec<(usize, usize)> = Vec::new();
+    let (mut depth, mut start, mut k) = (0i32, open + 1, open);
+    let mut quote: Option<u8> = None;
+    while k < n.end {
+        let c = bytes[k];
+        match quote {
+            Some(q) => {
+                if c == b'\\' {
+                    k += 1;
+                } else if c == q {
+                    quote = None;
+                }
+            }
+            None => match c {
+                b'"' | b'`' => quote = Some(c),
+                // Rust: `'x'` / `'\\n'` are chars, `'a` is a lifetime; elsewhere `'` opens a string.
+                b'\'' if n.lang != "rust" || src[k + 1..].find('\'').is_some_and(|j| j <= 3) => quote = Some(c),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        pieces.push((start, k));
+                        break;
+                    }
+                }
+                b',' if depth == 1 => {
+                    pieces.push((start, k));
+                    start = k + 1;
+                }
+                _ => {}
+            },
+        }
+        k += 1;
+    }
+    // Trim whitespace; drop the empty piece of `()` or a trailing comma.
+    let trimmed: Vec<(usize, usize)> = pieces
+        .into_iter()
+        .map(|(s, e)| {
+            let t = &src[s..e];
+            let lead = t.len() - t.trim_start().len();
+            (s + lead, s + lead + t.trim().len())
+        })
+        .filter(|(s, e)| s < e)
+        .collect();
+    if trimmed.len() != n.args.len() {
+        return Err(format!(
+            "cannot locate args[{i}] safely: the source has {} argument(s) in parentheses, the row has {}; use SET text",
+            trimmed.len(),
+            n.args.len()
+        ));
+    }
+    trimmed.get(i).copied().ok_or_else(|| format!("args[{i}] does not exist ({} argument(s))", n.args.len()))
+}
+
 fn read(path: &Path) -> Result<String, Error> {
     std::fs::read_to_string(path).map_err(|e| Error::Edit(format!("{}: {e}", path.display())))
 }
@@ -123,6 +186,10 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
                 "local" => local_span(n, &src).ok_or_else(|| {
                     Error::Edit(format!("{}: {} '{}' has no alias (extra.local) to rename", loc(n, opts.cwd), n.kind, n.name))
                 })?,
+                f if f.starts_with("args[") => {
+                    let i: usize = f[5..f.len() - 1].parse().unwrap_or(usize::MAX);
+                    arg_span(n, &src, i).map_err(|why| Error::Edit(format!("{}: {} '{}': {why}", loc(n, opts.cwd), n.kind, n.name)))?
+                }
                 _ => (n.start, n.end),
             };
             b.add(&n.file, Some(&src), TextEdit { start, end, text });

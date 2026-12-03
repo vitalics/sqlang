@@ -282,7 +282,8 @@ pub enum RenameTarget {
 
 /// Fields `UPDATE ... SET` can write.
 /// `local`: the alias of an import (`gu` in `import { getUser as gu }`).
-pub const SETTABLE: &[&str] = &["name", "text", "local"];
+/// `args[N]`: one call argument / function parameter, by index.
+pub const SETTABLE: &[&str] = &["name", "text", "local", "args[N]"];
 
 struct Parser {
     toks: Vec<(Tok, usize)>,
@@ -715,7 +716,21 @@ impl Parser {
                     } else {
                         first
                     };
-                    if !SETTABLE.contains(&field.as_str()) {
+                    // `args[N]`: one argument / parameter, encoded as "args[N]".
+                    let field = if field == "args" {
+                        if !self.eat(&Tok::Op("[")) {
+                            return Err(Error::Syntax("SET args needs an index: args[0], args[1], ...".into()));
+                        }
+                        let n = match self.bump() {
+                            Tok::Num(n) if n >= 0.0 && n.fract() == 0.0 => n as usize,
+                            _ => return self.err("non-negative integer index"),
+                        };
+                        self.expect(Tok::Op("]"), "']'")?;
+                        format!("args[{n}]")
+                    } else {
+                        field
+                    };
+                    if !field.starts_with("args[") && !SETTABLE.contains(&field.as_str()) {
                         return Err(Error::Syntax(format!(
                             "cannot SET '{field}': settable fields are {}",
                             SETTABLE.join(", ")

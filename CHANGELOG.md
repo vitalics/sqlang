@@ -18,7 +18,7 @@ First version.
 - `EXPLAIN [ANALYZE] SELECT ...`: entity resolution, glob matching, prefilter, pushdown, join strategy; with ANALYZE file / row funnels and walk / scan / sort / join timings.
 
 ### Refactoring
-- `UPDATE ... SET name | text | local` (`local` renames an import alias; `SET name` on a call renames only the last callee segment: receivers are kept), `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
+- `UPDATE ... SET name | text | local | args[N]` (`args[N]` edits one argument / parameter; `local` renames an import alias; `SET name` on a call renames only the last callee segment: receivers are kept), `DELETE`, `INSERT INTO ... [AT START | AT END | BEFORE | AFTER (SELECT ...)]`, `UPSERT`.
 - Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.
 - Refused: edits that overlap, break syntax (parser and semantic early errors), go stale, or target paths outside the working directory, inside `.git/`, or without a language backend.
 

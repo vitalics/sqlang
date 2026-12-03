@@ -205,7 +205,7 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Ind
 
 const MUTATE_DESCRIPTION: &str = "\
 Edit code with SQL. Dry run (returns a diff) unless apply=true. Refuses edits that would break syntax.
-UPDATE <entity> AS a FROM '<glob>' SET a.name|a.text = '<value>' [WHERE ..] [LIMIT n]
+UPDATE <entity> AS a FROM '<glob>' SET a.name|a.text|a.args[N] = '<value>' [WHERE ..] [LIMIT n]
 DELETE <entity> AS a FROM '<glob>' [WHERE ..]  -- whole statement
 INSERT INTO '<file>' [AT START|AT END|BEFORE (SELECT <entity> AS x WHERE ..)|AFTER (..)] VALUES ('<code>',..)
 UPSERT <entity> INTO '<file>' VALUES ('<code>')  -- replace same kind+name, else append
