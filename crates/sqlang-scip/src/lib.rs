@@ -32,12 +32,23 @@ pub fn convert(index: &Index) -> SymbolIndex {
             .iter()
             .filter(|o| !o.symbol.is_empty())
             .filter_map(|o| {
-                // [line, col, end_col] (single line) or [line, col, end_line, end_col].
-                let r: Vec<u32> = o.range.iter().map(|&v| u32::try_from(v).ok()).collect::<Option<_>>()?;
-                let (line, col, end_line, end_col) = match r.as_slice() {
-                    [l, c, ec] => (*l, *c, *l, *ec),
-                    [l, c, el, ec] => (*l, *c, *el, *ec),
-                    _ => return None,
+                // Newer indexers (e.g. scip-go) write the typed `single_line_range`
+                // / `multi_line_range`, which takes precedence over the deprecated
+                // `range` array: [line, col, end_col] or [line, col, end_line, end_col].
+                let u = |v: i32| u32::try_from(v).ok();
+                let (line, col, end_line, end_col) = if o.has_single_line_range() {
+                    let r = o.single_line_range();
+                    (u(r.line)?, u(r.start_character)?, u(r.line)?, u(r.end_character)?)
+                } else if o.has_multi_line_range() {
+                    let r = o.multi_line_range();
+                    (u(r.start_line)?, u(r.start_character)?, u(r.end_line)?, u(r.end_character)?)
+                } else {
+                    let r: Vec<u32> = o.range.iter().map(|&v| u(v)).collect::<Option<_>>()?;
+                    match r.as_slice() {
+                        [l, c, ec] => (*l, *c, *l, *ec),
+                        [l, c, el, ec] => (*l, *c, *el, *ec),
+                        _ => return None,
+                    }
                 };
                 Some(Occurrence {
                     line,

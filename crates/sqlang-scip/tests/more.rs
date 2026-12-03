@@ -224,3 +224,31 @@ fn upsert_with_a_kind_entity_names_it_in_errors() {
     let err = run(&d, None, "UPSERT functionDefinition INTO 'a.ts' VALUES ('const x = 1;')").unwrap_err();
     assert!(err.contains("no named call/function"), "{err}");
 }
+
+#[test]
+fn typed_ranges_from_newer_indexers_are_read() {
+    // scip-go and other current indexers write `single_line_range` /
+    // `multi_line_range` instead of the deprecated `range` array.
+    use scip::types::{MultiLineRange, SingleLineRange};
+    let mut single = Occurrence::new();
+    single.symbol = "S".into();
+    let mut r = SingleLineRange::new();
+    (r.line, r.start_character, r.end_character) = (2, 5, 12);
+    single.set_single_line_range(r);
+    let mut multi = Occurrence::new();
+    multi.symbol = "M".into();
+    let mut m = MultiLineRange::new();
+    (m.start_line, m.start_character, m.end_line, m.end_character) = (1, 0, 3, 4);
+    multi.set_multi_line_range(m);
+    // Typed range wins over a stale legacy array on the same occurrence.
+    let mut both = Occurrence::new();
+    both.symbol = "B".into();
+    both.range = vec![9, 9, 9];
+    let mut r = SingleLineRange::new();
+    (r.line, r.start_character, r.end_character) = (0, 1, 2);
+    both.set_single_line_range(r);
+    let ix = index(vec![doc("a.go", U8, vec![single, multi, both])]);
+    let o = &ix.docs[Path::new("a.go")].occurrences;
+    let got: Vec<_> = o.iter().map(|o| (o.symbol.as_str(), o.line, o.col, o.end_line, o.end_col)).collect();
+    assert_eq!(got, [("S", 2, 5, 2, 12), ("M", 1, 0, 3, 4), ("B", 0, 1, 0, 2)]);
+}

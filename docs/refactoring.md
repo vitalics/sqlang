@@ -124,13 +124,18 @@ How it works and when it refuses:
 
 With `--scip`, every query row whose name matches an occurrence also gets `extra.symbol` (the SCIP symbol string) and `extra.definition` (`true` for the definition), so you can search by meaning: `WHERE c.extra.symbol = '...'`.
 
-| Language | Indexer | Command |
-|---|---|---|
-| Rust | rust-analyzer | `rust-analyzer scip .` |
-| TS / JS | scip-typescript | `npx @sourcegraph/scip-typescript index` |
-| Python | scip-python | `scip-python index .` |
-| Go | scip-go | `scip-go` |
-| C# | scip-dotnet | `scip-dotnet index` |
+| Language | Indexer | Command | Checked |
+|---|---|---|---|
+| Rust | rust-analyzer | `rust-analyzer scip .` | yes |
+| TS / JS | scip-typescript | `npx @sourcegraph/scip-typescript index` | yes |
+| Python | scip-python | `scip-python index . --project-name <name> --project-version <v>` (needs a git repo) | yes |
+| Go | scip-go | `go run github.com/scip-code/scip-go/cmd/scip-go@latest` | yes |
+| C# | scip-dotnet | `dotnet tool install scip-dotnet --tool-path <dir>`, then `<dir>/scip-dotnet index` | yes |
+| Java / Kotlin | scip-java | `scip-java index` | no |
+
+"Checked" means: on a sample with a function, a same-name method on another type and the function used as a value, `RENAME` changed the function, its import and the value use, and left the method alone. A name-based `UPDATE` renamed the method too. Indexers that write the newer `single_line_range` / `multi_line_range` fields (scip-go) are read the same as the old `range` array.
+
+If one `RENAME` selects rows that belong to more than one symbol (say, two same-name methods in one file), nothing is written: narrow `WHERE`, e.g. by `kind` or `line`.
 
 ## Safety
 

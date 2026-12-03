@@ -22,7 +22,7 @@ First version.
 - Dry run with a unified diff by default; `--write` / MCP `apply: true` to write.
 - Refused: edits that overlap, break syntax (parser and semantic early errors), go stale, or target paths outside the working directory, inside `.git/`, or without a language backend.
 
-- `RENAME <entity> ... TO '<new>'` / `RENAME SYMBOL '...' TO '...'` with `--scip index.scip`: semantic rename of one symbol across files; refuses on an out-of-date index. Rows get `extra.symbol` / `extra.definition`.
+- `RENAME <entity> ... TO '<new>'` / `RENAME SYMBOL '...' TO '...'` with `--scip index.scip`: semantic rename of one symbol across files; refuses on an out-of-date index. Rows get `extra.symbol` / `extra.definition`. Checked live with rust-analyzer, scip-typescript, scip-python, scip-go (typed `single_line_range` read) and scip-dotnet.
 
 ### Agents
 - `sqlang agents-md`: CLAUDE.md / AGENTS.md section for using sqlang through the shell (no MCP overhead).

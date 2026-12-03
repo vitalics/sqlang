@@ -12,7 +12,7 @@
 | Speed to first result | After database build | Milliseconds to seconds |
 | Analysis depth | Semantic: types, call graph, data flow, taint tracking across files | Syntactic: AST nodes in one file, no type or cross-file info |
 | Output | SARIF alerts, result tables | Code blocks with `path:line:column`, JSON, MCP |
-| Languages | ~10 mature ones (C/C++, C#, Go, Java/Kotlin, JS/TS, Python, Ruby, Swift, ...) | JS/TS now, pluggable backends |
+| Languages | ~10 mature ones (C/C++, C#, Go, Java/Kotlin, JS/TS, Python, Ruby, Swift, ...) | JS/TS, Python, Rust, Go, C#, Java, Kotlin, Dockerfile; pluggable backends |
 | License | Free for open-source and research; commercial use needs GitHub Advanced Security | MIT |
 
 ### Same query in both
