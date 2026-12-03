@@ -57,7 +57,7 @@ fn errors_are_readable() {
     assert!(err("SELECT call WHERE").contains("expected expression"));
     assert!(err("SELECT call FROM '*.ts").contains("unterminated string"));
     assert!(err("SELECT call FROM '*.ts' LIMIT 1.5").contains("non-negative integer"));
-    assert!(err("SELECT call FROM '*.ts' LIMIT -1").contains("unexpected character '-'"));
+    assert!(err("SELECT call FROM '*.ts' LIMIT -1").contains("non-negative integer"));
     assert!(err("SELECT call FROM '*.ts' WHERE").contains("expected expression"));
     assert!(err("SELECT call FROM '*.ts' garbage").contains("expected end of query"));
 }

@@ -5,6 +5,7 @@ SELECT <entity> [AS alias] [(field, ...)]
 [FROM '<glob>' [, '<glob>' ...]]          -- default: every source file
 [[INNER | LEFT [OUTER] | RIGHT [OUTER] | FULL [OUTER]] JOIN <entity> [AS b] [IN '<glob>', ...] ON <expr>] ...
 [WHERE <expr>]
+[GROUP BY <expr>, ... [HAVING <expr>]]     -- with aggregates in the field list
 [ORDER BY <expr> [ASC | DESC]]
 [LIMIT <n>]
 
@@ -102,7 +103,42 @@ SELECT arrow AS f (name, path, line) FROM '*.ts' WHERE f.extra.async
 SELECT function AS f (name, path, line) FROM 'src/**/*.ts' WHERE f.meta.size > 10000 ORDER BY f.meta.size DESC
 ```
 
-Not supported yet: arithmetic (`+`, `-`), `GROUP BY` / `COUNT`, subqueries outside INSERT anchors.
+Not supported yet: subqueries outside INSERT anchors, window functions.
+
+## Arithmetic
+
+`+ - * /` on numbers (`f.endLine - f.line`), `+` also joins two strings, unary `-x`. Anything else, and division by zero, is `NULL`. Precedence: `* /` above `+ -` above comparisons.
+
+## GROUP BY and aggregates
+
+```sql
+-- most-called names
+SELECT call AS c (c.name, count(*) AS n) GROUP BY c.name ORDER BY n DESC LIMIT 10
+
+-- files with many functions, longest function first
+SELECT function AS f (path, count(*) AS fns, max(f.endLine - f.line) AS longest)
+  FROM 'src/**/*.ts' GROUP BY f.path HAVING fns > 40 ORDER BY longest DESC
+
+-- totals, no GROUP BY: one row
+SELECT function AS f (count(*) AS n, avg(f.endLine - f.line) AS avg_len)
+
+-- how often each function in a file is called (JOIN + GROUP BY)
+SELECT function AS f (f.name, count(c.name) AS calls) FROM 'src/utils.ts'
+  LEFT JOIN call AS c IN 'src/**/*.ts' ON c.name = f.name
+  GROUP BY f.name ORDER BY calls DESC
+```
+
+| Aggregate | Result |
+|---|---|
+| `count(*)` | rows in the group |
+| `count(expr)` | rows where `expr` is not NULL (with LEFT JOIN: matches only) |
+| `min(expr)` / `max(expr)` | smallest / largest value (numbers or strings) |
+| `sum(expr)` / `avg(expr)` | over numeric values; `avg` of no values is NULL |
+
+- Aggregates go in the field list; `AS name` names them (default: the function name). `HAVING` and `ORDER BY` can use those names.
+- A field that is not an aggregate must be a `GROUP BY` expression (`c.name` / `name`), as in SQL.
+- Groups come out in first-seen order unless `ORDER BY` is given; `LIMIT` applies to groups.
+- Output rows are objects with the selected fields: `{"name": "expect", "n": 3289}`.
 
 ## EXPLAIN and EXPLAIN ANALYZE
 

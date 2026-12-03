@@ -253,7 +253,8 @@ fn main() -> ExitCode {
     for w in &out.warnings {
         eprintln!("warning: {w}");
     }
-    if flags.compact {
+    // Groups are objects, not code rows: the compact table is their text form.
+    if flags.compact || (out.grouped.is_some() && !flags.json) {
         println!("{}", compact::render_with(&out.projected(), &out.warnings, out.files_searched, out.coverage.as_deref()));
         return ExitCode::SUCCESS;
     }

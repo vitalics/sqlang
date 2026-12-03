@@ -16,11 +16,11 @@ const KEYWORDS: &[&str] = &[
     "SELECT", "AS", "FROM", "WHERE", "LIMIT", "AND", "OR", "NOT", "LIKE", "TRUE", "FALSE", "NULL",
     "ORDER", "BY", "ASC", "DESC", "IS", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "OUTER", "ON",
     "IN", "UPDATE", "SET", "DELETE", "INSERT", "INTO", "UPSERT", "VALUES", "BEFORE", "AFTER", "AT", "START",
-    "END", "RENAME", "SYMBOL", "TO", "EXPLAIN", "ANALYZE",
+    "END", "RENAME", "SYMBOL", "TO", "EXPLAIN", "ANALYZE", "GROUP", "HAVING",
 ];
 const OPERATORS: &[&str] = &[
     "===", "!==", "==", "!=", "<=", ">=", "&&", "||", "<", ">", "=", "!", ".", ",", "(", ")", "[",
-    "]", "*",
+    "]", "*", "+", "-", "/",
 ];
 
 fn tokenize(src: &str) -> Result<Vec<(Tok, usize)>, Error> {
@@ -116,6 +116,10 @@ pub enum BinOp {
     Gt,
     Le,
     Ge,
+    Add,
+    Sub,
+    Mul,
+    Div,
 }
 
 impl BinOp {
@@ -134,6 +138,10 @@ impl BinOp {
             ">" => (BinOp::Gt, 4),
             "<=" => (BinOp::Le, 4),
             ">=" => (BinOp::Ge, 4),
+            "+" => (BinOp::Add, 5),
+            "-" => (BinOp::Sub, 5),
+            "*" => (BinOp::Mul, 6),
+            "/" => (BinOp::Div, 6),
             _ => return None,
         })
     }
@@ -180,6 +188,56 @@ pub struct Query {
     pub filter: Option<Expr>,
     pub order_by: Option<(Expr, Dir)>,
     pub limit: Option<usize>,
+    /// Aggregates in the field list, GROUP BY, HAVING. `None` = plain rows.
+    pub group: Option<Grouping>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AggFunc {
+    Count,
+    Min,
+    Max,
+    Sum,
+    Avg,
+}
+
+impl AggFunc {
+    fn parse(name: &str) -> Option<AggFunc> {
+        Some(match name.to_ascii_lowercase().as_str() {
+            "count" => AggFunc::Count,
+            "min" => AggFunc::Min,
+            "max" => AggFunc::Max,
+            "sum" => AggFunc::Sum,
+            "avg" => AggFunc::Avg,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AggFunc::Count => "count",
+            AggFunc::Min => "min",
+            AggFunc::Max => "max",
+            AggFunc::Sum => "sum",
+            AggFunc::Avg => "avg",
+        }
+    }
+}
+
+/// `count(*) AS n`: `arg` is `None` for `*`. `name` is the output key and
+/// what HAVING / ORDER BY refer to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Aggregate {
+    pub func: AggFunc,
+    pub arg: Option<Expr>,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Grouping {
+    pub aggregates: Vec<Aggregate>,
+    pub by: Vec<Expr>,
+    pub having: Option<Expr>,
 }
 
 /// Where `INSERT` puts code.
@@ -192,6 +250,8 @@ pub enum Position {
     After(Box<Query>),
 }
 
+// One statement per parse: the size gap between variants does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum Statement {
     Select(Query),
@@ -212,6 +272,7 @@ pub enum Statement {
     Rename { target: RenameTarget, to: String },
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum RenameTarget {
     /// The symbol of the rows a query matches (must be exactly one).
@@ -226,6 +287,8 @@ pub const SETTABLE: &[&str] = &["name", "text", "local"];
 struct Parser {
     toks: Vec<(Tok, usize)>,
     p: usize,
+    /// Aggregates met in the field list of the query being parsed.
+    aggs: Vec<Aggregate>,
 }
 
 impl Parser {
@@ -301,6 +364,11 @@ impl Parser {
             // JS `!` binds to the operand; SQL `NOT` takes the whole comparison
             // (`NOT a = b` is `NOT (a = b)`), but not AND/OR.
             Tok::Op("!") => return Ok(Expr::Not(Box::new(self.primary()?))),
+            // `-x` = `0 - x`.
+            Tok::Op("-") => {
+                let e = self.primary()?;
+                return Ok(Expr::Binary(BinOp::Sub, Box::new(Expr::Literal(Value::Num(0.0))), Box::new(e)));
+            }
             Tok::Kw("NOT") => return Ok(Expr::Not(Box::new(self.expr(2)?))),
             _ => {
                 self.p -= 1;
@@ -425,6 +493,34 @@ impl Parser {
     fn fields(&mut self, alias: &str) -> Result<Vec<FieldPath>, Error> {
         let mut out = Vec::new();
         loop {
+            // `count(*) [AS n]`, `max(f.endLine - f.line) AS longest`, ...
+            if let Tok::Ident(f) = self.peek().clone()
+                && let Some(func) = AggFunc::parse(&f)
+                && *self.peek2() == Tok::Op("(")
+            {
+                self.bump();
+                self.bump();
+                let arg = if self.eat(&Tok::Op("*")) {
+                    if func != AggFunc::Count {
+                        return Err(Error::Syntax(format!("{}(*) is not valid; only count(*)", func.as_str())));
+                    }
+                    None
+                } else {
+                    Some(self.expr(0)?)
+                };
+                self.expect(Tok::Op(")"), "')' after the aggregate argument")?;
+                let name = if self.eat(&Tok::Kw("AS")) { self.ident("aggregate name")? } else { func.as_str().to_owned() };
+                if name == alias || self.aggs.iter().any(|a| a.name == name) {
+                    return Err(Error::Syntax(format!("aggregate name '{name}' is used twice; give it its own AS name")));
+                }
+                out.push(vec![name.clone()]);
+                self.aggs.push(Aggregate { func, arg, name });
+                if self.eat(&Tok::Op(")")) {
+                    break;
+                }
+                self.expect(Tok::Op(","), "',' or ')'")?;
+                continue;
+            }
             let mut path = vec![match self.bump() {
                 Tok::Ident(s) => s,
                 Tok::Op("*") => "*".to_owned(),
@@ -498,10 +594,26 @@ impl Parser {
             if !joins.is_empty() {
                 aliases.push(&alias);
             }
+            let agg_names: Vec<String> = self.aggs.iter().map(|a| a.name.clone()).collect();
+            aliases.extend(agg_names.iter().map(String::as_str));
             project::validate(fields, &aliases)?;
         }
 
         let filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
+        let mut by = Vec::new();
+        if self.eat(&Tok::Kw("GROUP")) {
+            self.expect(Tok::Kw("BY"), "BY after GROUP")?;
+            by.push(self.expr(0)?);
+            while self.eat(&Tok::Op(",")) {
+                by.push(self.expr(0)?);
+            }
+        }
+        let having = if self.eat(&Tok::Kw("HAVING")) { Some(self.expr(0)?) } else { None };
+        let aggregates = std::mem::take(&mut self.aggs);
+        if having.is_some() && aggregates.is_empty() && by.is_empty() {
+            return Err(Error::Syntax("HAVING needs GROUP BY or an aggregate".into()));
+        }
+        let group = (!aggregates.is_empty() || !by.is_empty()).then_some(Grouping { aggregates, by, having });
         let order_by = if self.eat(&Tok::Kw("ORDER")) {
             self.expect(Tok::Kw("BY"), "BY")?;
             let e = self.expr(0)?;
@@ -524,7 +636,7 @@ impl Parser {
             None
         };
         self.expect(Tok::Eof, "end of query")?;
-        Ok(Query { entity, alias, fields, from, joins, filter, order_by, limit })
+        Ok(Query { entity, alias, fields, from, joins, filter, order_by, limit, group })
     }
 }
 
@@ -552,7 +664,7 @@ impl Parser {
         let (entity, alias) = self.entity_alias()?;
         self.expect(Tok::Kw("FROM"), "FROM")?;
         let from = self.globs()?;
-        Ok(Query { entity, alias, fields: None, from, joins: Vec::new(), filter: None, order_by: None, limit: None })
+        Ok(Query { entity, alias, fields: None, from, joins: Vec::new(), filter: None, order_by: None, limit: None, group: None })
     }
 
     fn values(&mut self) -> Result<Vec<String>, Error> {
@@ -574,7 +686,7 @@ impl Parser {
         let from = if self.eat(&Tok::Kw("FROM")) { self.globs()? } else { vec![file.to_owned()] };
         let filter = if self.eat(&Tok::Kw("WHERE")) { Some(self.expr(0)?) } else { None };
         self.expect(Tok::Op(")"), "')' after the anchor SELECT")?;
-        Ok(Box::new(Query { entity, alias, fields: None, from, joins: Vec::new(), filter, order_by: None, limit: None }))
+        Ok(Box::new(Query { entity, alias, fields: None, from, joins: Vec::new(), filter, order_by: None, limit: None, group: None }))
     }
 
     fn statement(&mut self) -> Result<Statement, Error> {
@@ -687,5 +799,5 @@ pub fn parse(src: &str) -> Result<Query, Error> {
 
 pub fn parse_statement(src: &str) -> Result<Statement, Error> {
     let src = src.trim().trim_end_matches(';');
-    Parser { toks: tokenize(src)?, p: 0 }.statement()
+    Parser { toks: tokenize(src)?, p: 0, aggs: Vec::new() }.statement()
 }

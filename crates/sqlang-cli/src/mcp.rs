@@ -15,10 +15,10 @@ const TOOL_DESCRIPTION: &str = "\
 Query code with SQL. Results are complete: header shows rows + files searched.
 SELECT <entity> [AS a] [(field,..)] [FROM '<glob>',..] [[LEFT|RIGHT|FULL] JOIN <entity> AS b [IN '<glob>'] ON <expr>] [WHERE <expr>] [ORDER BY <expr> [DESC]] [LIMIT n]
 entity: call function type variable module * | kind: {KINDS}
-fields: name kind args generics text path line column endLine endColumn extra.* meta.* (default: all but meta). Select few: (path,line).
+fields: name kind args generics text path line column endLine endColumn extra.* meta.* (default: all but meta).
 ops: = != < > <= >= LIKE IN AND OR NOT IS NULL; c.args[0]. Call name = whole callee; methods: c.extra.method = 'm'.
 No FROM = all source files. Glob without '/' = file name anywhere.
-EXPLAIN [ANALYZE] <SELECT>: plan, actual counts, timings.
+(count(*) AS n) .. GROUP BY e [HAVING ..]; + - * /. EXPLAIN [ANALYZE] <SELECT>.
 e.g. SELECT call AS c (path,line) WHERE c.name = 'fetch' OR c.extra.method = 'fetch'";
 
 /// `class interface enum typeAlias (type); function arrow method (function); ...`

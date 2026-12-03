@@ -85,6 +85,10 @@ impl fmt::Display for Expr {
                     BinOp::Gt => ">",
                     BinOp::Le => "<=",
                     BinOp::Ge => ">=",
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
                 };
                 let paren = |e: &Expr| matches!(e, Expr::Binary(BinOp::Or, ..)) && op == "AND";
                 let side = |e: &Expr| if paren(e) { format!("({e})") } else { e.to_string() };
@@ -188,12 +192,27 @@ fn plan(q: &Query, registry: &Registry, opts: &Options) -> Result<String, Error>
             .ok();
         }
     }
+    if let Some(g) = &q.group {
+        let by: Vec<String> = g.by.iter().map(|e| e.to_string()).collect();
+        let aggs: Vec<String> = g
+            .aggregates
+            .iter()
+            .map(|a| format!("{}({}) AS {}", a.func.as_str(), a.arg.as_ref().map_or("*".to_owned(), |e| e.to_string()), a.name))
+            .collect();
+        writeln!(w, "  group by:  {}", if by.is_empty() { "(one group: aggregates over all rows)".to_owned() } else { by.join(", ") }).ok();
+        if !aggs.is_empty() {
+            writeln!(w, "  aggregate: {}", aggs.join(", ")).ok();
+        }
+        if let Some(h) = &g.having {
+            writeln!(w, "  having:    {h}").ok();
+        }
+    }
     if let Some((e, d)) = &q.order_by {
         writeln!(w, "  order by:  {e} {}", if *d == Dir::Desc { "DESC" } else { "ASC" }).ok();
     }
-    match (q.limit, &q.order_by, q.joins.is_empty()) {
+    match (q.limit, &q.order_by, q.joins.is_empty() && q.group.is_none()) {
         (Some(l), None, true) => writeln!(w, "  limit:     {l}; scanning stops once {l} rows are found"),
-        (Some(l), _, _) => writeln!(w, "  limit:     {l}; applied after all rows are collected (ORDER BY / JOIN)"),
+        (Some(l), _, _) => writeln!(w, "  limit:     {l}; applied after all rows are collected (ORDER BY / JOIN / GROUP BY)"),
         (None, ..) => writeln!(w, "  limit:     none"),
     }
     .ok();

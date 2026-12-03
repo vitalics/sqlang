@@ -152,9 +152,25 @@ pub fn eval(expr: &Expr, scope: &Scope) -> Result<Value, Error> {
                     _ => false,
                 },
                 BinOp::And | BinOp::Or => unreachable!(),
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div => return Ok(arith(*op, &l, &r)),
             })
         }
     })
+}
+
+/// Numbers only (`+` also joins two strings); anything else, or `/ 0`, is NULL.
+fn arith(op: BinOp, l: &Value, r: &Value) -> Value {
+    match (l, r) {
+        (Value::Num(a), Value::Num(b)) => match op {
+            BinOp::Add => Value::Num(a + b),
+            BinOp::Sub => Value::Num(a - b),
+            BinOp::Mul => Value::Num(a * b),
+            BinOp::Div if *b != 0.0 => Value::Num(a / b),
+            _ => Value::Null,
+        },
+        (Value::Str(a), Value::Str(b)) if op == BinOp::Add => Value::Str(format!("{a}{b}")),
+        _ => Value::Null,
+    }
 }
 
 /// SQL LIKE: `%` = any run, `_` = one char. Iterative matcher, no regex.

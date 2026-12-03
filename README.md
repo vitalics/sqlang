@@ -71,6 +71,7 @@ INSERT INTO '<file>' [AT START | AT END | BEFORE (SELECT ...) | AFTER (SELECT ..
 UPSERT <entity> INTO '<file>' VALUES ('<code>', ...)
 RENAME <entity> AS a FROM '<glob>' [WHERE ...] TO '<new>'      -- with --scip index.scip
 EXPLAIN [ANALYZE] SELECT ...                                    -- plan, file / row counts, timings
+SELECT call AS c (c.name, count(*) AS n) GROUP BY c.name ORDER BY n DESC   -- aggregates
 ```
 
 - **Entities:** categories `call`, `function`, `type`, `variable`, `module`, `import`, or a language kind (`class`, `interface`, `method`, `arrow`, `export`, ...). See [kinds](docs/kinds.md).

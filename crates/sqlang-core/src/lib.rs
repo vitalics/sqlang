@@ -6,6 +6,7 @@ mod edit;
 mod mutate;
 mod eval;
 mod explain;
+mod group;
 mod index;
 mod join;
 mod language;
@@ -34,7 +35,7 @@ pub use walk::WalkMemo;
 pub use index::{BuildStats as IndexBuildStats, DEFAULT_LOCATION as DEFAULT_INDEX_LOCATION, NameIndex};
 pub use symbols::{ByteOccurrence, Document as SymbolDocument, Encoding as SymbolEncoding, Occurrence, SymbolIndex};
 pub use mutate::plan;
-pub use query::{BinOp, Dir, Expr, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
+pub use query::{AggFunc, Aggregate, BinOp, Dir, Expr, Grouping, Join, JoinKind, Position, Query, RenameTarget, SETTABLE, Statement, parse, parse_statement};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -97,6 +98,8 @@ pub struct Output {
     pub fields: Option<Vec<FieldPath>>,
     /// Set for JOIN queries instead of `rows`.
     pub joined: Option<Joined>,
+    /// Set for GROUP BY / aggregate queries: one object per group.
+    pub grouped: Option<Vec<Value>>,
     /// Source files the query searched (matched FROM and have a backend).
     pub files_searched: usize,
     /// What a name query covered, stated so an agent does not re-check it
@@ -108,6 +111,9 @@ impl Output {
     /// Rows reduced to the selected fields, ready to serialize.
     /// JOIN rows are objects keyed by alias: `{"c": {...}, "f": null}`.
     pub fn projected(&self) -> Vec<Value> {
+        if let Some(g) = &self.grouped {
+            return g.clone();
+        }
         match &self.joined {
             Some(j) => j
                 .tuples
@@ -123,6 +129,9 @@ impl Output {
 
     /// Number of result rows (plain or joined).
     pub fn len(&self) -> usize {
+        if let Some(g) = &self.grouped {
+            return g.len();
+        }
         self.joined.as_ref().map_or(self.rows.len(), |j| j.tuples.len())
     }
 
@@ -461,6 +470,9 @@ pub fn execute_with(src: &str, registry: &Registry, opts: &Options) -> Result<Ou
 }
 
 pub fn run(q: &Query, registry: &Registry, opts: &Options) -> Result<Output, Error> {
+    if q.group.is_some() {
+        return group::run_grouped(q, registry, opts);
+    }
     if !q.joins.is_empty() {
         return join::run_join(q, registry, opts);
     }

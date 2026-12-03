@@ -96,6 +96,7 @@ fn scan_side(
         filter: pushed,
         order_by: None,
         limit: None,
+        group: None,
     };
     // Most side rows never reach the output: skip slicing their text unless an
     // expression of the query reads `<alias>.text`.
@@ -295,5 +296,6 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
         joined: Some(Joined { aliases, tuples }),
         files_searched: main_files,
         coverage: None,
+        grouped: None,
     })
 }

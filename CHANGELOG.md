@@ -12,6 +12,7 @@ First version.
 - Portable categories (`call`, `function`, `type`, `variable`, `module`, `import`) and language kinds (`class`, `interface`, `method`, `arrow`, `import`, `export`, ...).
 - Fields: positions (`path:line:col`), `args` (callbacks as `<fn>`), `generics`, `extra.*`, file `meta.*`; field lists with index segments (`args[0]`).
 - Operators: comparisons, `LIKE` / `NOT LIKE`, `IN` / `NOT IN`, `IS [NOT] NULL`, `AND` / `OR` / `NOT`.
+- `GROUP BY` / `HAVING` with `count`, `min`, `max`, `sum`, `avg` (also over JOINs); arithmetic `+ - * /`.
 - `INNER` / `LEFT` / `RIGHT` / `FULL OUTER JOIN` with hash joins for equality `ON`.
 
 - `EXPLAIN [ANALYZE] SELECT ...`: entity resolution, glob matching, prefilter, pushdown, join strategy; with ANALYZE file / row funnels and walk / scan / sort / join timings.
