@@ -141,6 +141,8 @@ struct Out<'s> {
     lines: LineIndex<'s>,
     include_text: bool,
     rows: Vec<CodeNode>,
+    /// Inner calls already merged into their trailing-lambda call.
+    merged: std::collections::HashSet<(usize, usize)>,
 }
 
 #[derive(Default)]
@@ -280,7 +282,20 @@ impl Out<'_> {
     }
 
     fn call(&mut self, n: Node<'_>) {
-        let kids = named(n);
+        if self.merged.contains(&span(n)) {
+            return;
+        }
+        let mut kids = named(n);
+        // `f(1, 2) { .. }` parses as call(call(f, (1, 2)), lambda): one call,
+        // args [1, 2, <fn>], like a callback argument in other languages.
+        if let Some(inner) = kids.first().copied().filter(|c| c.kind() == "call_expression")
+            && kids[1..].iter().all(|k| matches!(k.kind(), "annotated_lambda" | "lambda_literal"))
+        {
+            self.merged.insert(span(inner));
+            let trailing: Vec<Node<'_>> = kids[1..].to_vec();
+            kids = named(inner);
+            kids.extend(trailing);
+        }
         let Some(callee) = kids.first().copied() else { return };
         // `a.b.m(x)`: the method is the last identifier of the navigation.
         let method = if callee.kind() == "navigation_expression" {
@@ -338,7 +353,7 @@ impl Out<'_> {
 
 fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode>, String> {
     let tree = parse(source)?;
-    let mut out = Out { src: source, path, lines: LineIndex::new(source), include_text, rows: Vec::new() };
+    let mut out = Out { src: source, path, lines: LineIndex::new(source), include_text, rows: Vec::new(), merged: Default::default() };
     let mut stack = vec![tree.root_node()];
     while let Some(n) = stack.pop() {
         match n.kind() {

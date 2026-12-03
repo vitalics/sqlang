@@ -587,18 +587,22 @@ fn set_args_rejects_missing_index_and_supports_function_parameters() {
 }
 
 #[test]
-#[ignore = "bug: Kotlin trailing lambda is omitted from call args, so arg_span accepts an unsafe partial edit"]
-fn set_args_refuses_kotlin_trailing_lambda_mismatch() {
+fn set_args_kotlin_trailing_lambda_edits_parenthesized_args_only() {
+    // The trailing lambda is the call's last argument (`<fn>`); arguments in
+    // the parentheses are safe to edit, the lambda itself is refused.
     let c = CASES.iter().find(|c| c.lang.id() == "kotlin").unwrap();
     let d = Dir::new(c);
     std::fs::write(d.0.join(c.file), "fun run() { tri(1, 2) { println(3) } }\n").unwrap();
-    let st =
-        parse_statement("UPDATE call AS x FROM 'A.kt' SET x.args[1] = '99' WHERE x.name = 'tri'")
-            .unwrap();
-    let err = plan(&st, &registry(), &Options::new(&d.0))
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("cannot locate args[1] safely"), "{err}");
+    let rows = c.lang.extract(Path::new(c.file), "fun run() { tri(1, 2) { println(3) } }\n").unwrap();
+    let tri: Vec<_> = rows.iter().filter(|r| r.kind == "call" && r.name.starts_with("tri")).collect();
+    assert_eq!(tri.len(), 1, "one call row, not inner + outer");
+    assert_eq!(tri[0].args, vec![Value::Num(1.0), Value::Num(2.0), Value::from("<fn>")]);
+    let st = parse_statement("UPDATE call AS x FROM 'A.kt' SET x.args[1] = '99' WHERE x.name = 'tri'").unwrap();
+    let p = plan(&st, &registry(), &Options::new(&d.0)).unwrap();
+    assert_eq!(p.changes[0].after, "fun run() { tri(1, 99) { println(3) } }\n");
+    let st = parse_statement("UPDATE call AS x FROM 'A.kt' SET x.args[2] = '{ }' WHERE x.name = 'tri'").unwrap();
+    let err = plan(&st, &registry(), &Options::new(&d.0)).unwrap_err().to_string();
+    assert!(err.contains("trailing lambda"), "{err}");
 }
 
 #[test]

@@ -89,7 +89,6 @@ val handler = { n: Int -> consume(n) }
 }
 
 #[test]
-#[ignore = "bug: anonymous companion object emits synthetic Companion while names_in_source is true"]
 fn annotated_tests_companion_and_local_bindings_keep_invariants() {
     let source = r#"package demo
 class Checks {

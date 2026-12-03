@@ -100,7 +100,13 @@ fn arg_span(n: &CodeNode, src: &str, i: usize) -> Result<(usize, usize), String>
         })
         .filter(|(s, e)| s < e)
         .collect();
-    if trimmed.len() != n.args.len() {
+    // Kotlin / Swift style trailing lambdas live after `)`: the arguments in
+    // parentheses are still safe to edit, the lambda itself is not.
+    let trailing = n.args.len() > trimmed.len() && n.args[trimmed.len()..].iter().all(|a| *a == Value::from("<fn>"));
+    if trailing && i >= trimmed.len() {
+        return Err(format!("args[{i}] is a trailing lambda outside the parentheses; use SET text"));
+    }
+    if trimmed.len() != n.args.len() && !trailing {
         return Err(format!(
             "cannot locate args[{i}] safely: the source has {} argument(s) in parentheses, the row has {}; use SET text",
             trimmed.len(),
