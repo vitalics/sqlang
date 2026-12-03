@@ -20,9 +20,9 @@ struct Case {
     old_method: &'static str,
     renamed_call: &'static str,
     /// Aliased import: (imported name, local alias).
-    import: (&'static str, &'static str),
+    import: (&'static str, Option<&'static str>),
     /// The import line after `SET i.local = 'k'`.
-    realiased: &'static str,
+    realiased: Option<&'static str>,
     /// A function the backend must mark `extra.test`; `None` = language has no such convention.
     test_fn: Option<&'static str>,
     /// Replacement text that is not valid code in this language.
@@ -39,8 +39,8 @@ const CASES: &[Case] = &[
         unused: "unused",
         old_method: "oldName",
         renamed_call: "obj.svc.newName(1)",
-        import: ("helper", "h"),
-        realiased: "import { helper as k } from './util';",
+        import: ("helper", Some("h")),
+        realiased: Some("import { helper as k } from './util';"),
         test_fn: None, // JS tests are calls: test('x', ...)
         broken: "function (",
     },
@@ -53,8 +53,8 @@ const CASES: &[Case] = &[
         unused: "unused",
         old_method: "old_name",
         renamed_call: "obj.svc.new_name(1)",
-        import: ("helper", "h"),
-        realiased: "from util import helper as k",
+        import: ("helper", Some("h")),
+        realiased: Some("from util import helper as k"),
         test_fn: Some("test_checks"),
         broken: "def (:",
     },
@@ -67,8 +67,8 @@ const CASES: &[Case] = &[
         unused: "unused",
         old_method: "old_name",
         renamed_call: "obj.svc.new_name(1)",
-        import: ("helper", "h"),
-        realiased: "use crate::util::helper as k;",
+        import: ("helper", Some("h")),
+        realiased: Some("use crate::util::helper as k;"),
         test_fn: Some("checks"),
         broken: "fn (",
     },
@@ -81,8 +81,8 @@ const CASES: &[Case] = &[
         unused: "Unused",
         old_method: "OldName",
         renamed_call: "obj.svc.NewName(1)",
-        import: ("util", "h"),
-        realiased: "import k \"example.com/util\"",
+        import: ("util", Some("h")),
+        realiased: Some("import k \"example.com/util\""),
         test_fn: Some("TestChecks"),
         broken: "func (",
     },
@@ -95,10 +95,38 @@ const CASES: &[Case] = &[
         unused: "Unused",
         old_method: "OldName",
         renamed_call: "obj.svc.NewName(1)",
-        import: ("Example.Util", "H"),
-        realiased: "using k = Example.Util;",
+        import: ("Example.Util", Some("H")),
+        realiased: Some("using k = Example.Util;"),
         test_fn: Some("Checks"),
         broken: "void (",
+    },
+    Case {
+        lang: &sqlang_lang_java::Java,
+        file: "A.java",
+        source: "import java.util.List;\nclass A {\n  void target() {}\n  void unused() {}\n  @Test void checks() {}\n  void run() { obj.svc.oldName(1); }\n}\n",
+        target: "target",
+        target_stmt_prefix: "void target",
+        unused: "unused",
+        old_method: "oldName",
+        renamed_call: "obj.svc.newName(1)",
+        import: ("List", None),
+        realiased: None,
+        test_fn: Some("checks"),
+        broken: "void (",
+    },
+    Case {
+        lang: &sqlang_lang_kotlin::Kotlin,
+        file: "A.kt",
+        source: "import demo.util.helper as h\nclass A {\n  fun target() {}\n  fun unused() {}\n  @Test fun checks() {}\n  fun run() { obj.svc.oldName(1) }\n}\n",
+        target: "target",
+        target_stmt_prefix: "fun target",
+        unused: "unused",
+        old_method: "oldName",
+        renamed_call: "obj.svc.newName(1)",
+        import: ("helper", Some("h")),
+        realiased: Some("import demo.util.helper as k"),
+        test_fn: Some("checks"),
+        broken: "fun (",
     },
 ];
 
@@ -109,6 +137,8 @@ fn registry() -> Registry {
         .register(sqlang_lang_rust::Rust)
         .register(sqlang_lang_go::Go)
         .register(sqlang_lang_csharp::CSharp)
+        .register(sqlang_lang_java::Java)
+        .register(sqlang_lang_kotlin::Kotlin)
 }
 
 struct Dir(PathBuf);
@@ -249,7 +279,7 @@ fn aliased_import_has_imported_name_and_local_alias() {
         );
         assert_eq!(
             (imp.name.as_str(), imp.extra.get("local")),
-            (c.import.0, Some(&Value::from(c.import.1))),
+            (c.import.0, c.import.1.map(Value::from).as_ref()),
             "{}",
             c.lang.id()
         );
@@ -373,16 +403,23 @@ fn set_local_renames_only_the_import_alias() {
     each(|c| {
         let d = Dir::new(c);
         let sql = format!(
-            "UPDATE import AS i FROM '{}' SET i.local = 'k' WHERE i.extra.local = '{}'",
-            c.file, c.import.1
+            "UPDATE import AS i FROM '{}' SET i.local = 'k' WHERE i.name = '{}'",
+            c.file, c.import.0
         );
-        let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
-        assert!(
-            after.contains(c.realiased),
-            "{}: expected {:?}:\n{after}",
-            c.lang.id(),
-            c.realiased
-        );
+        match c.realiased {
+            Some(expected) => {
+                let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+                assert!(
+                    after.contains(expected),
+                    "{}: expected {expected:?}:\n{after}",
+                    c.lang.id()
+                );
+            }
+            None => {
+                let err = planned(c, &d, &sql).unwrap_err();
+                assert!(err.contains("has no alias"), "{}: {err}", c.lang.id());
+            }
+        }
     });
 }
 
@@ -452,7 +489,9 @@ fn set_local_ignores_alias_letters_inside_as_keyword() {
     ] {
         let d = Dir::new(case);
         std::fs::write(d.0.join("a.py"), source).unwrap();
-        let sql = format!("UPDATE import AS i FROM 'a.py' SET i.local = 'renamed' WHERE i.extra.local = '{alias}'");
+        let sql = format!(
+            "UPDATE import AS i FROM 'a.py' SET i.local = 'renamed' WHERE i.extra.local = '{alias}'"
+        );
         let statement = parse_statement(&sql).unwrap();
         let planned = plan(&statement, &registry(), &Options::new(&d.0)).unwrap();
         assert_eq!(planned.edits(), 1);

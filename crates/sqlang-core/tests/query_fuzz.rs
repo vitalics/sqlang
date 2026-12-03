@@ -34,8 +34,8 @@ fn random_utf8_sql_never_panics() {
 fn single_character_mutations_of_explain_queries_never_panic() {
     let corpus = [
         "EXPLAIN SELECT call AS c FROM '*.ts' WHERE c.name = 'x' LIMIT 1",
-        "EXPLAIN ANALYZE SELECT function AS f (path, line) FROM 'src/**/*.rs' WHERE f.name IN ('a', 'b')",
         "EXPLAIN ANALYZE SELECT call AS c FROM '*.ts' LEFT JOIN function AS f ON c.name = f.name WHERE f IS NULL",
+        "EXPLAIN ANALYZE SELECT call AS c (name, count(*) AS n) FROM '*.ts' GROUP BY c.name HAVING n > 1 ORDER BY n DESC LIMIT 3",
     ];
     let alphabet = [' ', '\'', '(', ')', '=', '!', '*', 'é'];
     let mut seed = 0xC0DE_2026_0012u64;
