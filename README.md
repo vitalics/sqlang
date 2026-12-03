@@ -33,7 +33,21 @@ Agents today locate code with grep, then read a window around the hit. Measured 
 | Where is X called | — | 0.65–1.95× | 1 vs 1 |
 | List tests in a file | — | 0.71–1.76× | 1 vs 1 |
 
-**Caveat from a real-agent run** (Claude Code + Sonnet, [details](docs/benchmark.md#real-agent-bench_llm_benchpy-probe)): per *task*, cost is driven by turns, and the agent re-checks SQL-lang answers it would accept from grep; on par for "show X", +65% on "every call site". SQL-lang saves the most when the answer is a block of code. On JS/TS, for flat lists of lines grep output is already small; on Rust, Go, Python and C# SQL-lang wins those too, **1.7–2.1× fewer tokens in total** against the ideal grep agent (6 repos, see [benchmark](docs/benchmark.md#other-languages-bench_repopy---lang-rustgopycs)). Beyond tokens: no matches in comments, strings or imports, multi-line calls are found, and JOIN / refactoring answer questions grep cannot ask. Tool descriptions cost ~560 tokens once per session.
+Those numbers are **per answer**. A real agent loop adds a different cost: every turn re-sends ~20–30k tokens of system prompt, so *turns* decide the price of a task. Measured with Claude Code + Sonnet 5 on the same questions ([details](docs/benchmark.md#real-agent-bench_llm_benchpy-probe)):
+
+| Task | grep agent | sqlang via shell (`sqlang agents-md`) | sqlang via MCP |
+|---|---|---|---|
+| Show a definition / a test | 2 turns | **2 turns** (4 of 4 runs), slightly fewer tokens | 3 turns (tool-loading turn) |
+| List every call site | 2 turns | 2–5 turns: the agent re-checks with grep | 4–5 turns |
+
+**Conclusion.**
+
+- **Use SQL-lang to find and show specific code** (a definition, a test, a type, a block in a big file). It answers in one call and costs the same turns as grep, with fewer tokens per answer: 1.5–7× fewer in simulated runs, more on big files.
+- **Use it for what grep cannot do:** precise matches (no comments, strings or imports; multi-line calls), JOIN (dead code, tests ↔ functions), refactoring with a reviewed diff, semantic RENAME.
+- **Do not expect savings when listing every occurrence.** Grep output is already compact, and today's models re-check an unfamiliar tool's complete answer with grep anyway.
+- **In Claude Code, prefer the shell over MCP:** `sqlang agents-md >> CLAUDE.md`. It needs no tool schema and no tool-loading turn. Use MCP for clients without a shell.
+
+On Rust, Go, Python and C# the simulated savings are higher than on JS/TS (1.7–2.1× in total against an ideal grep agent, all four tasks; [details](docs/benchmark.md#other-languages-bench_repopy---lang-rustgopycs)).
 
 ## Install
 
