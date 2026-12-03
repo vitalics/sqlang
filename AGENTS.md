@@ -28,6 +28,7 @@ $B --compact "SELECT call AS c (path, line, args) FROM 'crates/**/src/*.rs' WHER
 ## Ownership and git
 
 - **Codex:** add or change files under `tests/` and `#[cfg(test)]` modules. If a test exposes a bug in `src/`, keep the failing test and report it (file:line, input, expected vs actual) instead of changing `src/`. Exception: obvious one-line fixes, clearly described in the report.
+- **Never change a test's input to make a failing invariant pass** (e.g. naming an anonymous construct so a name check passes). A failing invariant is a finding: keep the original input, mark the test `#[ignore = "bug: ..."]`, and report it.
 - **Claude:** owns `src/`, docs, and `Cargo.toml`s. It may update tests when it deliberately changes behavior (and says so).
 - **Stage only your own files, by path:** `git add crates/x/tests/foo.rs`. Never `git add -A` / `git commit -a`, and never leave other files staged: the other agent's `git commit` takes everything in the index.
 - Git is local only: no remotes, no push.

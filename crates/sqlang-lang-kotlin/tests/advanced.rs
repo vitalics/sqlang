@@ -92,7 +92,7 @@ val handler = { n: Int -> consume(n) }
 fn annotated_tests_companion_and_local_bindings_keep_invariants() {
     let source = r#"package demo
 class Checks {
-    companion object Companion {
+    companion object {
         fun create() = Checks()
     }
     @Test
@@ -112,7 +112,7 @@ class Checks {
     let (a, b) = test.stmt_span.unwrap();
     assert!(source[a..b].starts_with("@Test"));
     row(&rows, "variable", "local");
-    let companion = row(&rows, "object", "Companion");
+    let companion = row(&rows, "object", "<companion>");
     assert_eq!(
         companion.extra.get("companion"),
         Some(&sqlang_core::Value::Bool(true))

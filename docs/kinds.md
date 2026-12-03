@@ -177,7 +177,7 @@ Kinds: `call`, `new` (object creation), `method`, `constructor`, `lambda`, `clas
 
 ## Kotlin specifics
 
-Kinds: `call`, `function` (top level / local), `method` (in a class, object or interface body), `constructor` (secondary), `lambda`, `class`, `interface`, `enum`, `object` (also companion objects, `extra.companion`), `typeAlias`, `property` (class / file `val` / `var`), `variable` (local), `package`, `import`.
+Kinds: `call`, `function` (top level / local), `method` (in a class, object or interface body), `constructor` (secondary), `lambda`, `class`, `interface`, `enum`, `object` (also companion objects, `extra.companion`; an unnamed one is `<companion>`, since `Companion` is not in the source), `typeAlias`, `property` (class / file `val` / `var`), `variable` (local), `package`, `import`.
 
 | Field | On | Meaning |
 |---|---|---|

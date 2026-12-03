@@ -349,8 +349,10 @@ fn collect(path: &Path, source: &str, include_text: bool) -> Result<Vec<CodeNode
             }
             "companion_object" => {
                 let mut r = out.decl("object", n, n.child_by_field_name("name"));
+                // Unnamed `companion object {}`: Kotlin calls it `Companion`, but that
+                // word is not in the source, and names must be (prefilter / index).
                 if r.name == "<anonymous>" {
-                    r.name = "Companion".into();
+                    r.name = "<companion>".into();
                 }
                 r.extra.insert("companion".into(), Value::Bool(true));
                 out.push(r);
