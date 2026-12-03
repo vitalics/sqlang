@@ -18,7 +18,7 @@ mod walk;
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use globset::{Glob, GlobSetBuilder};
 use rayon::prelude::*;
@@ -169,6 +169,19 @@ fn fill_text(node: &mut CodeNode, source: &str) -> Result<(), String> {
             .to_owned();
     }
     Ok(())
+}
+
+/// Fill `text` of rows left lazy, reading each file once.
+pub(crate) fn fill_texts<'a>(nodes: impl Iterator<Item = &'a mut CodeNode>) {
+    let mut sources: HashMap<PathBuf, Option<String>> = HashMap::new();
+    for n in nodes {
+        if n.text.is_empty() && n.start < n.end {
+            let src = sources.entry(n.file.clone()).or_insert_with(|| std::fs::read_to_string(&n.file).ok());
+            if let Some(src) = src {
+                let _ = fill_text(n, src);
+            }
+        }
+    }
 }
 
 fn fill_text_from_file(node: &mut CodeNode, source: &mut Option<String>, file: &Path) -> Result<(), String> {
@@ -381,7 +394,9 @@ fn scan_file(
                 Err(e) => return FileResult::Error(e),
             }
         }
-        if let Err(e) = fill_text_from_file(&mut node, &mut source, file) {
+        if !opts.lazy_text
+            && let Err(e) = fill_text_from_file(&mut node, &mut source, file)
+        {
             return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd)));
         }
         if let Some(st) = opts.stats {
@@ -411,11 +426,14 @@ pub struct Options<'a> {
     pub walked: Option<&'a WalkMemo>,
     /// Persistent name index: name queries skip unchanged files without reading them.
     pub index: Option<&'a NameIndex>,
+    /// Leave `text` empty on returned rows (the caller fills it for the rows
+    /// it keeps). JOIN sides use this: most side rows never reach the output.
+    pub lazy_text: bool,
 }
 
 impl<'a> Options<'a> {
     pub fn new(cwd: &'a Path) -> Self {
-        Options { cwd, cache: None, symbols: None, stats: None, walked: None, index: None }
+        Options { cwd, cache: None, symbols: None, stats: None, walked: None, index: None, lazy_text: false }
     }
 
     pub fn index(mut self, index: &'a NameIndex) -> Self {

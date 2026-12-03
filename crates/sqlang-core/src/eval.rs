@@ -38,6 +38,46 @@ pub fn idents(expr: &Expr, out: &mut Vec<String>) {
     }
 }
 
+/// Top-level fields of `alias` an expression reads (`c.name`, `c.extra.x` →
+/// name, extra). `None` when it uses the whole row or a computed key.
+pub fn alias_fields(expr: &Expr, alias: &str, out: &mut Vec<String>) -> Option<()> {
+    match expr {
+        Expr::Literal(_) => Some(()),
+        Expr::Ident(n) if n == alias => None, // whole row
+        Expr::Ident(_) => Some(()),
+        Expr::Member(..) => {
+            // Walk to the root of the chain; the key right above the root is the field.
+            let mut cur: &Expr = expr;
+            let mut first_key: Option<&Expr> = None;
+            while let Expr::Member(o, k) = cur {
+                first_key = Some(k);
+                cur = o;
+            }
+            match (cur, first_key) {
+                (Expr::Ident(n), Some(Expr::Literal(Value::Str(f)))) if n == alias => {
+                    if !out.contains(f) {
+                        out.push(f.clone());
+                    }
+                }
+                (Expr::Ident(n), Some(_)) if n == alias => return None, // dynamic key
+                _ => {}
+            }
+            // Keys of the chain may themselves be expressions over the alias.
+            let mut c: &Expr = expr;
+            while let Expr::Member(o, k) = c {
+                alias_fields(k, alias, out)?;
+                c = o;
+            }
+            Some(())
+        }
+        Expr::Not(e) => alias_fields(e, alias, out),
+        Expr::Binary(_, l, r) => {
+            alias_fields(l, alias, out)?;
+            alias_fields(r, alias, out)
+        }
+    }
+}
+
 /// `a AND b AND c` → `[a, b, c]`.
 pub fn conjuncts(expr: &Expr) -> Vec<&Expr> {
     match expr {
@@ -50,7 +90,40 @@ pub fn conjuncts(expr: &Expr) -> Vec<&Expr> {
     }
 }
 
+/// Resolve `alias.a.b[0]` by reference and clone only the final value. The
+/// naive form cloned the whole row at `alias` for every member access, which
+/// dominated WHERE / ON evaluation. `None` when the chain has a non-literal
+/// key or ends in a computed key (`length`): those take the general path.
+fn eval_path(expr: &Expr, scope: &Scope) -> Option<Result<Value, Error>> {
+    let mut keys: Vec<&Value> = Vec::new();
+    let mut cur = expr;
+    while let Expr::Member(obj, key) = cur {
+        let Expr::Literal(k) = key.as_ref() else { return None };
+        keys.push(k);
+        cur = obj;
+    }
+    let Expr::Ident(name) = cur else { return None };
+    let Some(mut v) = scope.lookup(name) else {
+        return Some(Err(Error::Eval(format!("unknown identifier '{name}'"))));
+    };
+    let last = keys.len().checked_sub(1)?;
+    for (i, k) in keys.iter().rev().enumerate() {
+        match v.get_ref(k) {
+            Some(next) => v = next,
+            // Missing key: Null, unless it is the last key and computed.
+            None if i == last => return Some(Ok(v.get(k))),
+            None => return Some(Ok(Value::Null)),
+        }
+    }
+    Some(Ok(v.clone()))
+}
+
 pub fn eval(expr: &Expr, scope: &Scope) -> Result<Value, Error> {
+    if matches!(expr, Expr::Member(..))
+        && let Some(r) = eval_path(expr, scope)
+    {
+        return r;
+    }
     Ok(match expr {
         Expr::Literal(v) => v.clone(),
         Expr::Ident(name) => match scope.lookup(name) {

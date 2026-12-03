@@ -41,6 +41,15 @@ fn and_all(parts: Vec<Expr>) -> Option<Expr> {
     parts.into_iter().reduce(|a, b| Expr::Binary(BinOp::And, Box::new(a), Box::new(b)))
 }
 
+fn side_reads_text(q: &Query, alias: &str) -> bool {
+    let exprs = q
+        .filter
+        .iter()
+        .chain(q.joins.iter().map(|j| &j.on))
+        .chain(q.order_by.iter().map(|(e, _)| e));
+    exprs.into_iter().any(|e| crate::needs_text(e, alias, false))
+}
+
 /// What to scan for one side of the join.
 struct SideSpec<'a> {
     index: usize,
@@ -88,13 +97,25 @@ fn scan_side(
         order_by: None,
         limit: None,
     };
-    let out = crate::run(&side_q, registry, opts)?;
+    // Most side rows never reach the output: skip slicing their text unless an
+    // expression of the query reads `<alias>.text`.
+    let mut side_opts = *opts;
+    side_opts.lazy_text = !side_reads_text(q, alias);
+    let out = crate::run(&side_q, registry, &side_opts)?;
     for w in out.warnings {
         if !warnings.contains(&w) {
             warnings.push(w);
         }
     }
-    let values = out.rows.iter().map(CodeNode::to_value).collect();
+    // Values only carry the fields the query's expressions read for this side.
+    let mut fields = Vec::new();
+    let exprs = q.filter.iter().chain(q.joins.iter().map(|j| &j.on)).chain(q.order_by.iter().map(|(e, _)| e));
+    let narrow = exprs.into_iter().all(|e| crate::eval::alias_fields(e, alias, &mut fields).is_some());
+    let values = if narrow {
+        out.rows.iter().map(|r| r.to_value_fields(&fields)).collect()
+    } else {
+        out.rows.iter().map(CodeNode::to_value).collect()
+    };
     Ok(Side { rows: out.rows, values, files: out.files_searched })
 }
 
@@ -159,6 +180,8 @@ fn join_step(
         None => None,
     };
     let all: Vec<usize> = (0..right.rows.len()).collect();
+    // ON that is exactly the hash equality: a hash match is already a match.
+    let on_is_key = hashed.is_some() && conjuncts(&join.on).len() == 1;
 
     for t in tuples {
         let candidates: &[usize] = match &hashed {
@@ -173,8 +196,10 @@ fn join_step(
         for &r in candidates {
             let mut cand = t.clone();
             cand.push(Some(r));
-            let b = bindings(aliases, sides, &cand);
-            if eval::eval(&join.on, &Scope { bindings: &b })?.truthy() {
+            if on_is_key || {
+                let b = bindings(aliases, sides, &cand);
+                eval::eval(&join.on, &Scope { bindings: &b })?.truthy()
+            } {
                 any = true;
                 matched_right[r] = true;
                 out.push(cand);
@@ -257,10 +282,12 @@ pub(crate) fn run_join(q: &Query, registry: &Registry, opts: &Options) -> Result
         tuples.truncate(l);
     }
 
-    let tuples = tuples
+    let mut tuples: Vec<Vec<Option<CodeNode>>> = tuples
         .into_iter()
         .map(|t| t.iter().enumerate().map(|(s, i)| i.map(|i| sides[s].rows[i].clone())).collect())
         .collect();
+    // Only the rows that made it into the result get their source text.
+    crate::fill_texts(tuples.iter_mut().flatten().flatten());
     Ok(Output {
         rows: Vec::new(),
         warnings,

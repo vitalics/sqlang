@@ -50,6 +50,18 @@ impl Value {
         }
     }
 
+    /// Borrowing form of [`Value::get`] for keys that select a stored value
+    /// (map key, list index). `None` for computed keys (`length`) and misses.
+    pub fn get_ref(&self, key: &Value) -> Option<&Value> {
+        match (self, key) {
+            (Value::List(items), Value::Num(i)) if *i >= 0.0 => items.get(*i as usize),
+            (Value::List(_), Value::Str(k)) if k == "length" => None,
+            (Value::List(items), Value::Str(k)) => k.parse::<usize>().ok().and_then(|i| items.get(i)),
+            (Value::Map(m), Value::Str(k)) => m.get(k),
+            _ => None,
+        }
+    }
+
     /// Ordering only between same-typed scalars; anything else is incomparable.
     pub fn compare(&self, other: &Value) -> Option<Ordering> {
         match (self, other) {
@@ -169,25 +181,46 @@ pub struct CodeNode {
 }
 
 impl CodeNode {
+    /// Only the given top-level fields: enough to evaluate expressions that
+    /// read just those, without copying args / meta / extra / text per row.
+    pub fn to_value_fields(&self, fields: &[String]) -> Value {
+        let Value::Map(full) = self.to_value_keys(Some(fields)) else { unreachable!() };
+        Value::Map(full)
+    }
+
     pub fn to_value(&self) -> Value {
+        self.to_value_keys(None)
+    }
+
+    fn to_value_keys(&self, only: Option<&[String]>) -> Value {
+        let want = |k: &str| only.is_none_or(|o| o.iter().any(|f| f == k));
         let mut m = BTreeMap::new();
-        m.insert("kind".into(), self.kind.into());
-        m.insert("category".into(), self.category.as_str().into());
-        m.insert("lang".into(), self.lang.into());
-        m.insert("name".into(), self.name.clone().into());
-        m.insert("args".into(), Value::List(self.args.clone()));
-        m.insert("generics".into(), Value::List(self.generics.iter().map(|g| g.as_str().into()).collect()));
-        m.insert("text".into(), self.text.clone().into());
-        let file = self.file.to_string_lossy().into_owned();
-        // Relative path (filled from meta by the core); absolute file as fallback.
-        m.insert("path".into(), self.meta.get("path").cloned().unwrap_or_else(|| file.clone().into()));
-        m.insert("file".into(), file.into());
-        m.insert("line".into(), Value::Num(self.line as f64));
-        m.insert("column".into(), Value::Num(self.column as f64));
-        m.insert("endLine".into(), Value::Num(self.end_line as f64));
-        m.insert("endColumn".into(), Value::Num(self.end_column as f64));
-        m.insert("meta".into(), Value::Map(self.meta.clone()));
-        m.insert("extra".into(), Value::Map(self.extra.clone()));
+        macro_rules! put {
+            ($k:expr, $v:expr) => {
+                if want($k) {
+                    m.insert($k.into(), $v);
+                }
+            };
+        }
+        put!("kind", self.kind.into());
+        put!("category", self.category.as_str().into());
+        put!("lang", self.lang.into());
+        put!("name", self.name.clone().into());
+        put!("args", Value::List(self.args.clone()));
+        put!("generics", Value::List(self.generics.iter().map(|g| g.as_str().into()).collect()));
+        put!("text", self.text.clone().into());
+        if want("path") || want("file") {
+            let file = self.file.to_string_lossy().into_owned();
+            // Relative path (filled from meta by the core); absolute file as fallback.
+            put!("path", self.meta.get("path").cloned().unwrap_or_else(|| file.clone().into()));
+            put!("file", file.into());
+        }
+        put!("line", Value::Num(self.line as f64));
+        put!("column", Value::Num(self.column as f64));
+        put!("endLine", Value::Num(self.end_line as f64));
+        put!("endColumn", Value::Num(self.end_column as f64));
+        put!("meta", Value::Map(self.meta.clone()));
+        put!("extra", Value::Map(self.extra.clone()));
         Value::Map(m)
     }
 }
