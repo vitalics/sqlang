@@ -19,6 +19,10 @@ fn registry() -> Registry {
     let registry = registry.register(sqlang_lang_go::Go);
     #[cfg(feature = "lang-csharp")]
     let registry = registry.register(sqlang_lang_csharp::CSharp);
+    #[cfg(feature = "lang-java")]
+    let registry = registry.register(sqlang_lang_java::Java);
+    #[cfg(feature = "lang-kotlin")]
+    let registry = registry.register(sqlang_lang_kotlin::Kotlin);
     #[cfg(feature = "lang-docker")]
     let registry = registry.register(sqlang_lang_docker::Docker);
     registry

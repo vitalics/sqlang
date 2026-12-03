@@ -89,6 +89,8 @@ SELECT call AS c (c.name, count(*) AS n) GROUP BY c.name ORDER BY n DESC   -- ag
 | Rust | `.rs` | yes (calls inside macros too, `extra.inMacro`) | yes |
 | Go | `.go` | yes (`TestX` in `_test.go` → `extra.test`) | yes |
 | C# | `.cs .csx` | yes (`[Fact]`, `[Test]`, ... → `extra.test`) | yes |
+| Java | `.java` | yes (`@Test` → `extra.test`; `new` rows for object creation) | yes |
+| Kotlin | `.kt .kts` | yes (`@Test` → `extra.test`; `object`, `suspend`, `data`) | yes |
 | Dockerfile | `Dockerfile`, `Containerfile`, variants, `.dockerfile` | `stage`, `variable`, `instruction` | no |
 
 ```bash
@@ -135,6 +137,8 @@ For code mutation runs with `cargo-mutants`, commands and interpretation are in 
 | `crates/sqlang-lang-rust` | Rust backend (tree-sitter) |
 | `crates/sqlang-lang-go` | Go backend (tree-sitter) |
 | `crates/sqlang-lang-csharp` | C# backend (tree-sitter) |
+| `crates/sqlang-lang-java` | Java backend (tree-sitter) |
+| `crates/sqlang-lang-kotlin` | Kotlin backend (tree-sitter-kotlin-ng) |
 | `crates/sqlang-lang-docker` | Dockerfile / Containerfile backend |
 | `crates/sqlang-scip` | Reads SCIP indexes for `RENAME` and `extra.symbol` |
 | `crates/sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` |

@@ -40,7 +40,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 same thing everywhere. Dockerfile has `stage` (module), `variable` (ARG/ENV),
 and `instruction` (call) kinds.
 
-| Kind | Category | JS / TS ✅ | Rust ✅ | Go ✅ | C# ✅ | Java | Python ✅ |
+| Kind | Category | JS / TS ✅ | Rust ✅ | Go ✅ | C# ✅ | Java ✅ | Python ✅ |
 |---|---|---|---|---|---|---|---|
 | `call` | call | `f()` | `f()` | `f()` | `F()` | `f()` | `f()` |
 | `macro` | call | | `m!()` | | | | |
@@ -160,3 +160,34 @@ Attributes are part of a declaration's span, so DELETE removes `[Fact]` together
 | `extra.local` / `extra.module` / `extra.from` | `import` | Alias, `from` module, `from`-import flag |
 
 DELETE on a decorated definition removes its decorators too.
+
+## Java specifics
+
+Kinds: `call`, `new` (object creation), `method`, `constructor`, `lambda`, `class`, `interface`, `enum`, `record`, `annotationType` (`@interface`), `field`, `variable`, `package`, `import`.
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.annotations` | declarations | Names without `@` and package: `["Test", "Service"]` |
+| `extra.test` | methods | `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate` |
+| `extra.modifiers` | declarations | `["public", "static", "final"]` |
+| `extra.extends` / `extra.implements` | types | Superclass; interfaces (for an interface: `extends` list) |
+| `extra.type` | members | Return / field type |
+| `extra.method` | `call` | Method name: `println` in `System.out.println(x)` |
+| `extra.path` / `extra.static` | `import` | Full name (`java.io.*` for wildcards), `import static` |
+
+## Kotlin specifics
+
+Kinds: `call`, `function` (top level / local), `method` (in a class, object or interface body), `constructor` (secondary), `lambda`, `class`, `interface`, `enum`, `object` (also companion objects, `extra.companion`), `typeAlias`, `property` (class / file `val` / `var`), `variable` (local), `package`, `import`.
+
+| Field | On | Meaning |
+|---|---|---|
+| `extra.annotations` / `extra.test` | declarations | Annotation names; `@Test` and friends |
+| `extra.modifiers` | declarations | `["data"]`, `["suspend"]`, `["private"]`, ... |
+| `extra.suspend` | functions | `suspend fun` |
+| `extra.returns` | functions | Declared return type |
+| `extra.extends` | types | Delegation specifiers: `["Base()", "AutoCloseable"]` |
+| `extra.mutable` / `extra.type` | properties | `var`; declared type |
+| `extra.method` | `call` | Last navigation segment: `find` in `repo.find(id)` |
+| `extra.path` / `extra.local` | `import` | Full name; `as` alias |
+
+Constructor calls are `call` rows in Kotlin (`User(id)`): the language has no `new`.

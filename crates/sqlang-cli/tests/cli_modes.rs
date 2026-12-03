@@ -113,7 +113,7 @@ fn help_command_and_flags_print_usage_without_side_effects() {
         let help = stdout(&out);
         assert!(help.starts_with("Usage: sqlang "), "{args:?}: {help}");
         assert!(help.contains("--help"), "{args:?}: {help}");
-        assert!(help.contains("Languages: js, py, rust, go, csharp, docker"), "{args:?}: {help}");
+        assert!(help.contains("Languages: js, py, rust, go, csharp, java, kotlin, docker"), "{args:?}: {help}");
         assert_eq!(d.source(), original);
         assert!(!d.0.join(".sqlangindex").exists(), "{args:?}");
         assert!(!d.0.join(".sqlangcache").exists(), "{args:?}");
