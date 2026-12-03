@@ -123,6 +123,17 @@ impl Names {
     }
 }
 
+impl Names {
+    /// Persist entries refreshed by the call; the next `get` reloads the file.
+    fn save(&self, ix: &sqlang_core::NameIndex, cwd: &std::path::Path) {
+        if let Some(path) = &self.path
+            && let Err(e) = ix.save_updates(path, cwd)
+        {
+            eprintln!("sqlang mcp: index not updated: {e}");
+        }
+    }
+}
+
 /// Optional indexes for one tool call.
 pub struct Indexes<'a> {
     pub symbols: &'a Symbols,
@@ -165,12 +176,19 @@ fn call_query(args: &Json, registry: &Registry, cache: Option<&Cache>, ixs: &Ind
     }
     // EXPLAIN [ANALYZE] answers with the plan text instead of rows.
     if let Ok(sqlang_core::Statement::Explain { query, analyze }) = sqlang_core::parse_statement(sql) {
-        return match sqlang_core::explain(&query, analyze, registry, &opts) {
+        let res = sqlang_core::explain(&query, analyze, registry, &opts);
+        if let Some(n) = &names {
+            ixs.names.save(n, &cwd);
+        }
+        return match res {
             Ok(text) => json!({ "content": [{ "type": "text", "text": text }], "isError": false }),
             Err(e) => tool_error(&e.to_string()),
         };
     }
     let result = execute_with(sql, registry, &opts);
+    if let Some(n) = &names {
+        ixs.names.save(n, &cwd);
+    }
     // The server is long-lived: the cache stays warm in memory between calls,
     // and is persisted so the next session starts warm too.
     if let Some(c) = cache
@@ -261,7 +279,11 @@ fn call_mutate(args: &Json, registry: &Registry, ixs: &Indexes) -> Json {
     if let Some(n) = &names {
         opts = opts.index(n);
     }
-    let plan = match sqlang_core::plan(&statement, registry, &opts) {
+    let planned = sqlang_core::plan(&statement, registry, &opts);
+    if let Some(n) = &names {
+        ixs.names.save(n, &cwd);
+    }
+    let plan = match planned {
         Ok(p) => p,
         Err(e) => return tool_error(&e.to_string()),
     };

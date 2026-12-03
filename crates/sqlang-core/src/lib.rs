@@ -359,6 +359,10 @@ fn scan_file(
         Ok(n) => n,
         Err(e) => return FileResult::Warning(format!("{}: {e}", rel(file, opts.cwd))),
     };
+    // A file the index had to let through (new / changed) refreshes its entry.
+    if let Some(ix) = opts.index {
+        ix.record(file.strip_prefix(opts.cwd).unwrap_or(file), &md, lang, &nodes);
+    }
     // SCIP: symbol at each byte offset where an occurrence starts.
     let mut symbol_at: HashMap<usize, (String, bool)> = HashMap::new();
     if let Some(doc) = opts.symbols.and_then(|ix| ix.document(Path::new(&rel(file, opts.cwd)))) {

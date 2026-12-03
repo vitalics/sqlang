@@ -32,6 +32,7 @@ First version.
 
 ### Performance
 - Faster expression evaluation (member paths resolved by reference, no row copies) and JOIN (sides carry only the fields expressions read; text sliced only for result rows; hash-matched ON not re-evaluated): vite JOIN 238 → 106 ms.
+- The name index refreshes itself: files a query re-parses (new / changed) are written back after the query; deleted files are dropped.
 - Persistent name index (`sqlang index`, `--index`): name / `extra.method` queries skip unchanged files without reading them; stale or new files are scanned as usual. C# 4.4k files: 230 → 83 ms.
 - Parallel directory walk limited to each glob's literal prefix (`src/**/*.ts` walks `src/` only); JOIN sides share one walk. vite: 2.3× faster on a subdirectory glob, −21% on `'*.ts'`, −28% on a JOIN.
 - Parallel parsing (rayon); `LIMIT` stops early; files that cannot match `WHERE x.name = ...` are not parsed.

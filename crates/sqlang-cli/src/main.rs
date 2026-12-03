@@ -211,7 +211,9 @@ fn main() -> ExitCode {
         if let Some(c) = &cache {
             opts = opts.cache(c);
         }
-        return match sqlang_core::explain(query, *analyze, &registry(), &opts) {
+        let res = sqlang_core::explain(query, *analyze, &registry(), &opts);
+        save_index(names.as_ref(), &index_path, &cwd, flags.stats);
+        return match res {
             Ok(text) => {
                 print!("{text}");
                 ExitCode::SUCCESS
@@ -223,7 +225,9 @@ fn main() -> ExitCode {
         };
     }
     if !matches!(statement, Statement::Select(_)) {
-        return mutate(&statement, &cwd, &flags, symbols.as_ref(), names.as_ref());
+        let code = mutate(&statement, &cwd, &flags, symbols.as_ref(), names.as_ref());
+        save_index(names.as_ref(), &index_path, &cwd, flags.stats);
+        return code;
     }
 
     let mut opts = Options::new(&cwd);
@@ -237,6 +241,7 @@ fn main() -> ExitCode {
         opts = opts.cache(c);
     }
     let result = execute_with(&query, &registry(), &opts);
+    save_index(names.as_ref(), &index_path, &cwd, flags.stats);
     if let Some(c) = &cache {
         if let Err(e) = c.save() {
             eprintln!("warning: cache not saved to {}: {e}", c.location().display());
@@ -379,4 +384,16 @@ Allow it without prompts in `.claude/settings.json`:\n\n\
         mcp::query_description(registry),
         mcp::mutate_description()
     )
+}
+
+/// Write back index entries of files a query had to re-parse (new / changed),
+/// so the name index stays fresh without re-running `sqlang index`.
+fn save_index(names: Option<&sqlang_core::NameIndex>, path: &std::path::Path, cwd: &std::path::Path, stats: bool) {
+    let Some(ix) = names else { return };
+    match ix.save_updates(path, cwd) {
+        Ok(0) => {}
+        Ok(n) if stats => eprintln!("index: {n} file(s) refreshed in {}", path.display()),
+        Ok(_) => {}
+        Err(e) => eprintln!("warning: index not updated: {e}"),
+    }
 }

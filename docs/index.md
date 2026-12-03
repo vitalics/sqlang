@@ -30,7 +30,7 @@ Results never depend on the index being up to date:
 - A file the index does not know (new, or unparsable when the index was built) is scanned as usual.
 - A deleted file is not walked, so its index entry is ignored.
 
-Rebuild after large changes to get the speed back; correctness does not need it.
+The index also **keeps itself fresh**: every file a query had to parse because its entry was missing or stale is written back after the query (CLI and MCP). The next query skips it again. Entries of deleted files are dropped on that write. `--stats` prints `index: N file(s) refreshed`. Files cut by the text prefilter are not parsed, so they are refreshed by a later query that does parse them, or by `sqlang index`.
 
 ## Measured
 

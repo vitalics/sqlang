@@ -41,10 +41,23 @@ struct IndexFile {
     postings: Vec<(String, Vec<u32>)>,
 }
 
+/// A file parsed during a query whose index entry was missing or stale.
+#[derive(Debug)]
+struct Update {
+    rel: PathBuf,
+    size: u64,
+    mtime_ns: u128,
+    backend: String,
+    keys: HashSet<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct NameIndex {
     files: HashMap<PathBuf, (u32, u64, u128, String)>,
     postings: HashMap<String, Vec<u32>>,
+    /// Filled while queries run (files are scanned in parallel); written by
+    /// [`NameIndex::save_updates`], so the index keeps itself fresh.
+    pending: std::sync::Mutex<Vec<Update>>,
 }
 
 /// What `build` did.
@@ -125,7 +138,19 @@ impl NameIndex {
     pub fn save(&self, path: &Path) -> Result<(), Error> {
         let mut files: Vec<_> = self.files.iter().collect();
         files.sort_by_key(|(_, (id, ..))| *id);
-        let mut postings: Vec<_> = self.postings.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+        // Ids are dense on disk (load numbers files by position): renumber,
+        // and drop postings of ids that no longer belong to a file.
+        let remap: HashMap<u32, u32> = files.iter().enumerate().map(|(i, (_, (id, ..)))| (*id, i as u32)).collect();
+        let mut postings: Vec<(String, Vec<u32>)> = self
+            .postings
+            .iter()
+            .filter_map(|(k, v)| {
+                let mut ids: Vec<u32> = v.iter().filter_map(|id| remap.get(id).copied()).collect();
+                ids.sort_unstable();
+                ids.dedup();
+                (!ids.is_empty()).then(|| (k.clone(), ids))
+            })
+            .collect();
         postings.sort();
         let file = IndexFile {
             format: FORMAT,
@@ -164,7 +189,59 @@ impl NameIndex {
             .enumerate()
             .map(|(i, e)| (PathBuf::from(e.path), (i as u32, e.size, e.mtime_ns, e.backend)))
             .collect();
-        Ok(NameIndex { files, postings: file.postings.into_iter().collect() })
+        Ok(NameIndex { files, postings: file.postings.into_iter().collect(), pending: Default::default() })
+    }
+
+    fn is_fresh(&self, rel: &Path, md: &std::fs::Metadata, lang: &dyn Language) -> bool {
+        self.files.get(rel).is_some_and(|(_, size, mtime, be)| *size == md.len() && *mtime == mtime_ns(md) && *be == backend(lang))
+    }
+
+    /// Remember the names of a file a query had to parse because its entry
+    /// was missing or stale. Cheap for fresh files (one map lookup).
+    pub(crate) fn record(&self, rel: &Path, md: &std::fs::Metadata, lang: &dyn Language, nodes: &[crate::CodeNode]) {
+        if self.is_fresh(rel, md, lang) {
+            return;
+        }
+        let mut keys = HashSet::new();
+        for n in nodes {
+            keys_of(n, &mut keys);
+        }
+        let u = Update { rel: rel.to_path_buf(), size: md.len(), mtime_ns: mtime_ns(md), backend: backend(lang), keys };
+        self.pending.lock().unwrap().push(u);
+    }
+
+    /// Files waiting to be written by [`NameIndex::save_updates`].
+    pub fn pending(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+
+    /// Merge the files re-parsed by queries into the index, drop entries of
+    /// deleted files (under `root`), and write it. Returns how many files were
+    /// updated; 0 means nothing changed and nothing was written.
+    pub fn save_updates(&self, path: &Path, root: &Path) -> Result<usize, Error> {
+        let updates: Vec<Update> = std::mem::take(&mut *self.pending.lock().unwrap());
+        if updates.is_empty() {
+            return Ok(0);
+        }
+        let mut files = self.files.clone();
+        let mut postings = self.postings.clone();
+        let mut next = files.values().map(|(id, ..)| id + 1).max().unwrap_or(0);
+        let mut seen = HashSet::new();
+        for u in updates.into_iter().rev() {
+            // Several queries may re-parse the same file: the latest wins.
+            if !seen.insert(u.rel.clone()) {
+                continue;
+            }
+            for k in u.keys {
+                postings.entry(k).or_default().push(next);
+            }
+            files.insert(u.rel, (next, u.size, u.mtime_ns, u.backend));
+            next += 1;
+        }
+        files.retain(|rel, _| root.join(rel).exists());
+        let n = seen.len();
+        NameIndex { files, postings, pending: Default::default() }.save(path)?;
+        Ok(n)
     }
 
     /// Ids of files that contain any of `needles`.
