@@ -20,7 +20,7 @@ ap.add_argument("repo"); ap.add_argument("bin")
 ap.add_argument("--samples", type=int, default=5)
 ap.add_argument("--seed", type=int, default=42)
 ap.add_argument("--json")
-ap.add_argument("--lang", default="js", choices=["js", "py", "rust", "go", "cs"], help="language of the repo")
+ap.add_argument("--lang", default="js", choices=["js", "py", "rust", "go", "cs", "java", "kotlin"], help="language of the repo")
 ap.add_argument("--format", default="compact", choices=["compact", "json"], help="MCP response format")
 a = ap.parse_args()
 ROOT, BIN = os.path.abspath(a.repo), os.path.abspath(a.bin)
@@ -38,6 +38,8 @@ LANGS = {
     "rust": {"ext": ["*.rs"], "test_list_grep": r"#\[(tokio::)?test", "after": 1},
     "go": {"ext": ["*.go"], "test_list_grep": r"^func (Test|Benchmark|Fuzz)"},
     "cs": {"ext": ["*.cs"], "test_list_grep": r"\[(Fact|Theory|Test|TestCase|TestMethod)\b", "after": 1},
+    "java": {"ext": ["*.java"], "test_list_grep": r"@(?:Test|ParameterizedTest|RepeatedTest)\b", "after": 1},
+    "kotlin": {"ext": ["*.kt", "*.kts"], "test_list_grep": r"@(?:Test|ParameterizedTest|RepeatedTest)\b", "after": 1},
 }
 EXT = LANGS[a.lang]["ext"]
 GLOBS = ", ".join(f"'{e}'" for e in EXT)
@@ -203,11 +205,18 @@ for p in sample(spec_files, a.samples):
     sq, ms = mcp.query(q)
     record("4. List tests in a file", read_cost(p), oracle, sq, ms)
 
+# Separate planner + execution latency sample; this is not part of token totals.
+explain_latency = []
+for _ in range(a.samples):
+    t0 = time.perf_counter()
+    response = mcp.req("tools/call", {"name": "query", "arguments": {"sql": f"EXPLAIN ANALYZE SELECT function AS f FROM {GLOBS} WHERE f.name LIKE '%' LIMIT 1"}})
+    assert not response["isError"], response["content"][0]["text"]
+    explain_latency.append((time.perf_counter() - t0) * 1000)
 mcp.p.stdin.close()
 
 # ---- report ----
 files = len([l for l in sh(["git", "ls-files", "--"] + EXT).splitlines()])
-print(f"\n## {os.path.basename(ROOT)} — {files} JS/TS files, {a.samples} samples/task, seed {a.seed}\n")
+print(f"\n## {os.path.basename(ROOT)} — {files} {a.lang} files, {a.samples} samples/task, seed {a.seed}\n")
 print("| Task | n | typical | oracle | sqlang | typical/sqlang | oracle/sqlang |")
 print("|---|---:|---:|---:|---:|---:|---:|")
 tot = [0, 0, 0]
@@ -233,6 +242,7 @@ for task, rows in real.items():
     summary[task]["grep_context"] = {"tokens": m(2), "calls": m(3), "median_ratio": statistics.median(r[2] / r[4] for r in rows)}
 print(f"Session overhead: MCP tool descriptions = {desc_tokens} tokens (query + mutate), once per session; total incl. overhead = {tot[2] + desc_tokens:,}.")
 print(f"Query latency (warm MCP server): median {statistics.median(latency):.0f} ms, max {max(latency):.0f} ms.")
+print(f"EXPLAIN ANALYZE latency (warm MCP server): median {statistics.median(explain_latency):.0f} ms over {len(explain_latency)} samples.")
 if a.json:
     json.dump({"repo": os.path.basename(ROOT), "files": files, "tasks": summary, "total": tot, "tool_desc": desc_tokens,
-               "latency_ms": latency}, open(a.json, "w"), indent=2)
+               "latency_ms": latency, "explain_analyze_latency_ms": explain_latency, "explain_analyze_median_ms": statistics.median(explain_latency)}, open(a.json, "w"), indent=2)
