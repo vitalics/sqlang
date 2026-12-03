@@ -92,7 +92,7 @@ val handler = { n: Int -> consume(n) }
 fn annotated_tests_companion_and_local_bindings_keep_invariants() {
     let source = r#"package demo
 class Checks {
-    companion object {
+    companion object Companion {
         fun create() = Checks()
     }
     @Test
