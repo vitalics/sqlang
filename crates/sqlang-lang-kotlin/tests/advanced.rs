@@ -162,3 +162,43 @@ fn deterministic_mutations_never_panic() {
         assert!(result.is_ok(), "seed 0xC07120260012 case {case}: {input:?}");
     }
 }
+
+#[test]
+fn named_companion_annotation_and_local_variable_are_extracted() {
+    let source = r#"package demo
+class Checks {
+    companion object Companion {
+        fun create() = Checks()
+    }
+    @Test
+    fun verifies() {
+        val local = 1
+        consume(local)
+    }
+}
+"#;
+    Kotlin.check(Path::new("Checks.kt"), source).unwrap();
+    let rows = Kotlin.extract(Path::new("Checks.kt"), source).unwrap();
+    let companion = row(&rows, "object", "Companion");
+    assert_eq!(
+        companion.extra.get("companion"),
+        Some(&sqlang_core::Value::Bool(true))
+    );
+    let test = row(&rows, "method", "verifies");
+    assert_eq!(
+        test.extra.get("test"),
+        Some(&sqlang_core::Value::Bool(true))
+    );
+    assert!(source[test.stmt_span.unwrap().0..].starts_with("@Test"));
+    row(&rows, "variable", "local");
+    for r in &rows {
+        assert!(Kotlin.kinds().iter().any(|k| k.name == r.kind));
+        if !r.name.starts_with('<') && r.name != "*" {
+            assert!(
+                source.contains(&r.name),
+                "name {:?} absent from source",
+                r.name
+            );
+        }
+    }
+}
