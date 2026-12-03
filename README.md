@@ -41,6 +41,7 @@ Agents today locate code with grep, then read a window around the hit. Measured 
 cargo install --path crates/sqlang-cli
 claude mcp add sqlang -- sqlang mcp     # MCP server: tools `query` (read-only) and `mutate`
 man man/sqlang.1                        # command manual from this checkout
+sqlang help                             # built-in command summary
 ```
 
 ## Syntax at a glance

@@ -96,6 +96,31 @@ fn invalid_arguments_and_queries_fail_with_useful_errors() {
 }
 
 #[test]
+fn help_command_and_flags_print_usage_without_side_effects() {
+    let d = Dir::new();
+    let original = d.source();
+    for args in [
+        vec!["help"],
+        vec!["--help"],
+        vec!["-h"],
+        vec!["--json", "--help"],
+        vec!["index", "--help"],
+        vec!["mcp", "--help"],
+    ] {
+        let out = d.run(&args);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
+        let help = stdout(&out);
+        assert!(help.starts_with("Usage: sqlang "), "{args:?}: {help}");
+        assert!(help.contains("--help"), "{args:?}: {help}");
+        assert!(help.contains("Languages: js, py, rust, go, csharp, docker"), "{args:?}: {help}");
+        assert_eq!(d.source(), original);
+        assert!(!d.0.join(".sqlangindex").exists(), "{args:?}");
+        assert!(!d.0.join(".sqlangcache").exists(), "{args:?}");
+    }
+}
+
+#[test]
 fn write_is_dry_run_until_flag_and_json_reports_apply() {
     let d = Dir::new();
     let sql = "UPDATE function AS f FROM '*.ts' SET f.name = 'renamed' WHERE f.name = 'found'";

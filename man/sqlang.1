@@ -5,6 +5,8 @@ sqlang \- query and refactor source code with SQL-like statements
 .B sqlang
 .RI [ options ] " statement"
 .br
+.B sqlang help
+.br
 .B sqlang index
 .RI [ --index-location " path ]"
 .br
@@ -51,6 +53,10 @@ generics, text, path, line, column, endLine, endColumn, extra.*, and meta.*.
 JOIN supports INNER, LEFT, RIGHT, and FULL variants.
 .SH OPTIONS
 .TP
+.B -h, --help
+Print the command summary and enabled languages to standard output, then exit
+successfully. Also works after the index and mcp subcommands.
+.TP
 .B --json
 Print SELECT rows or write-plan details as JSON. A SELECT field list controls
 the returned fields.
@@ -94,6 +100,10 @@ Choose how changed files are detected: metadata uses size and modification
 time; content uses a hash. The default is metadata. Implies
 .BR --cache .
 .SH SUBCOMMANDS
+.TP
+.B help
+Print the same summary as
+.BR --help .
 .TP
 .B index
 Build the name index for the current working directory. The optional
