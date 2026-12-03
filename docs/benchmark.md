@@ -125,7 +125,10 @@ Same method on 6 repos in 4 languages. Tests are functions marked `extra.test` (
 | Python | private automation repo | 181 | 2.18× | 2.13× | 1.56× | 1.36× | **1.86×** | 1.57× | 42 ms |
 | C# | private server | 845 | 1.63× | 3.20× | 2.23× | 1.46× | **1.98×** | 1.77× | 116 ms |
 | C# | private server | 4,448 | 1.84× | 2.53× | 1.54× | 1.29× | **1.77×** | 1.53× | 710 ms |
+| Java | spring-petclinic (public) | 50 | — | — | 1.3× | — | **1.96×** | — | 7 ms |
+| Kotlin | ktor-samples (public) | 204 | — | — | 1.0× | — | **1.95×** | — | 16 ms |
 
+- Java and Kotlin rows: measured by Codex on pinned public repos, full per-task numbers in [bench/java_kotlin.md](../bench/java_kotlin.md) (dashes = see that file; those columns there are against the naive baseline). Kotlin was measured before trailing-lambda calls became one row.
 - **SQL-lang wins every task in every language here,** including the two list tasks it loses on JS/TS. Two reasons: grep for a short Rust / Go / C# identifier also hits signatures, comments and other uses, and test lists need the attribute line plus the name line, while SQL-lang returns one compact row per test.
 - **Latency is the weak spot for C#.** tree-sitter is slower than oxc: 4 448 C# files take ~670 ms per query, against ~140 ms for 5 105 JS/TS files. A persistent index would fix it.
 
