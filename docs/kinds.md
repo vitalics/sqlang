@@ -18,7 +18,7 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 ```
 
 - An entity is resolved as a **category first**, then as a kind. `function` is the category, so it also matches `method` and `arrow`.
-- A kind no registered language declares is an error that lists the known kinds. \*`SELECT struct` is an error until a Rust / Go / C# backend is added.
+- A kind no registered language declares is an error that lists the known kinds. \*`SELECT struct` is an error in a build with none of the Rust, Go, C#, C, or C++ backends enabled.
 - A kind that only some languages have matches nothing in the others. That is not an error.
 - `functionDefinition` = `call` + `function` categories. `*` = all categories.
 
@@ -35,10 +35,11 @@ SELECT * AS x FROM '*.ts' WHERE x.category = 'type' AND x.kind != 'class'
 
 ## Kinds by language
 
-✅ = implemented. JS/TS and Python are implemented; the other rows are the
-**naming convention** for future backends, so that `SELECT struct` means the
-same thing everywhere. Dockerfile has `stage` (module), `variable` (ARG/ENV),
-and `instruction` (call) kinds.
+✅ = implemented. The table shows the shared naming convention, so that
+`SELECT struct` means the same thing everywhere. C adds `struct`, `union`,
+`enum`, `typedef`, macro and include rows; C++ adds constructors, destructors,
+operators, lambdas and namespaces as detailed below. Dockerfile has `stage`
+(module), `variable` (ARG/ENV), and `instruction` (call) kinds.
 
 | Kind | Category | JS / TS ✅ | Rust ✅ | Go ✅ | C# ✅ | Java ✅ | Python ✅ |
 |---|---|---|---|---|---|---|---|
@@ -191,3 +192,15 @@ Kinds: `call`, `function` (top level / local), `method` (in a class, object or i
 | `extra.path` / `extra.local` | `import` | Full name; `as` alias |
 
 Constructor calls are `call` rows in Kotlin (`User(id)`): the language has no `new`.
+
+## C specifics
+
+Kinds: `call`, `function`, `macroDef` (`#define`), `struct`, `union`, `enum`, `typeAlias` (`typedef`), `field`, `variable`, `import` (`#include`). `.c` and `.h` files use this backend.
+
+`extra.returns` is the function return type, `extra.type` the declared variable / field type, `extra.method` the last callee segment, and `extra.path` / `extra.system` the included header and whether it uses angle brackets.
+
+## C++ specifics
+
+Kinds: `call`, `new`, `function`, `method`, `constructor`, `destructor`, `operator`, `lambda`, `macroDef`, `class`, `struct`, `union`, `enum`, `typeAlias`, `namespace`, `field`, `variable`, `import`.
+
+Templates fill `generics`; `extra.base` lists class bases and `extra.class` names the owning class. Calls and declarations otherwise use the same metadata as C. Extensions are `.cpp`, `.cc`, `.cxx`, `.c++`, `.hpp`, `.hh`, `.hxx` and `.h++`; a plain `.h` is parsed as C unless it is inside a `c++` include tree. Extensionless files in such a tree (for example libc++ `vector` and `string`) use C++ too.

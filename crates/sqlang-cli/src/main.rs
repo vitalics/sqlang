@@ -23,6 +23,10 @@ fn registry() -> Registry {
     let registry = registry.register(sqlang_lang_java::Java);
     #[cfg(feature = "lang-kotlin")]
     let registry = registry.register(sqlang_lang_kotlin::Kotlin);
+    #[cfg(feature = "lang-cpp")]
+    let registry = registry.register(sqlang_lang_cpp::Cpp);
+    #[cfg(feature = "lang-c")]
+    let registry = registry.register(sqlang_lang_c::C);
     #[cfg(feature = "lang-docker")]
     let registry = registry.register(sqlang_lang_docker::Docker);
     registry

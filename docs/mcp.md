@@ -35,7 +35,7 @@ It prints a section with the query and refactoring syntax, how to run it, and th
 
 ## Tool: `query`
 
-Read-only (`readOnlyHint: true`). The description holds the grammar, so the agent needs no extra docs. Both tools together cost ~530 tokens once per session.
+Read-only (`readOnlyHint: true`). The description holds the grammar, so the agent needs no extra docs. Both tool descriptions together cost about 620 `cl100k_base` tokens once per session in the current schema; the exact amount changes with the schema and tokenizer.
 
 | Argument | Type | Default | Meaning |
 |---|---|---|---|

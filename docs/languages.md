@@ -5,6 +5,7 @@
 ```
 sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
      │                     ◄── sqlang-lang-py (tree-sitter)
+     │                     ◄── sqlang-lang-c / sqlang-lang-cpp (tree-sitter)
      │                     ◄── sqlang-lang-docker (logical instructions)
      │                     ◄── sqlang-lang-<id> (your parser)
      └── registers backends behind cargo features
@@ -15,6 +16,7 @@ sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
 | `sqlang-core` | `Category`, `KindDef`, query lexer / parser, evaluator, field selection, file walk (`ignore` + `globset`), parallel scan (`rayon`), file metadata, `Language` trait, `Registry` | No |
 | `sqlang-lang-js` | JS / TS / JSX / TSX → rows, via [oxc](https://oxc.rs) | oxc |
 | `sqlang-lang-py` | `.py` / `.pyi` → functions, methods, classes, lambdas, calls, assignments | tree-sitter-python |
+| `sqlang-lang-c` / `sqlang-lang-cpp` | C / C++ declarations, types, calls and preprocessor definitions | tree-sitter-c / tree-sitter-cpp |
 | `sqlang-lang-docker` | Dockerfile / Containerfile → stages, variables, instructions | No |
 | `sqlang-cli` | `sqlang` binary: CLI and `sqlang mcp` | No |
 
@@ -28,6 +30,11 @@ sqlang-cli ──► sqlang-core ◄── sqlang-lang-js (oxc)
 6. `Output::projected()` applies the field list.
 
 Backends only map their AST to `CodeNode`. Filtering, metadata, ordering and output are shared.
+
+C and C++ parse the source without running the preprocessor. Common Apple
+annotation macros around C declarations are recovered, but macro-heavy C++
+headers (notably libc++) can lose their enclosing class or namespace and some
+rows may be incomplete or classified as free functions.
 
 Dockerfile parsing covers ordinary instructions and `\\` continuations. It
 does not interpret shell code or Dockerfile heredocs. Dockerfile writes are
@@ -142,9 +149,10 @@ let registry = registry.register(sqlang_lang_py::Python);
 
 ### 4. Test it
 
-- Put fixtures in `examples/py/`.
-- Add `crates/sqlang-cli/tests/lang_py.rs` using `tests/common` helpers. Cover each kind, `args` conventions, positions on a multi-line node, and a file with a syntax error (must become a warning).
-- Run `cargo test && cargo clippy --all-targets`.
+- Add focused backend tests under `crates/sqlang-lang-<id>/tests/` and shared behavior to `crates/sqlang-cli/tests/conformance.rs`.
+- Create source fixtures in temporary directories, not `examples/`: files added there change what existing glob-based tests match.
+- Cover every kind, `args` conventions, exact positions on a multi-line node, and a file with a syntax error (must become a warning).
+- Run `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`.
 
 ## Candidate parsers
 
@@ -152,5 +160,5 @@ let registry = registry.register(sqlang_lang_py::Python);
 |---|---|
 | Python | implemented with `tree-sitter-python` |
 | Rust | `syn` (full) or `ra_ap_syntax` |
-| Go, Java, C#, others | `tree-sitter` + grammar crate |
+| Go, Java, C#, C, C++, others | `tree-sitter` + grammar crate |
 | CSS | `lightningcss` |

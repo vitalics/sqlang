@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.1.0 — unreleased
+## 0.1.0 — 2026-12-08
 
 First version.
 
 ### Queries
-- `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python, Rust, Go, C#, Java, Kotlin (tree-sitter) and Dockerfiles.
+- `SELECT <entity> [AS a] [(fields)] FROM '<glob>' [WHERE] [ORDER BY] [LIMIT]` over JS/TS (oxc), Python, Rust, Go, C#, Java, Kotlin, C, C++ (tree-sitter) and Dockerfiles.
 - Imports in every code backend: one `import` row per name. `name` = what is imported, `extra.local` = the alias, the same in every language.
+- C: functions, structs, unions, enums, typedefs, variables / fields, calls, `#define` and `#include`.
+- C++: classes and templates, methods, constructors, destructors, operators, lambdas, namespaces, aliases and `new` expressions.
 - More constructs: Python decorators / `async` / base classes, Go struct fields and interface methods, Rust `macro_rules!`, C# events, indexers, operators and destructors.
 - Test detection (`extra.test`): Rust `#[test]`, Go `TestX` in `_test.go`, C# `[Fact]` / `[Test]` / ..., Python `def test_*`.
 - Portable categories (`call`, `function`, `type`, `variable`, `module`, `import`) and language kinds (`class`, `interface`, `method`, `arrow`, `import`, `export`, ...).
@@ -27,7 +29,7 @@ First version.
 ### Agents
 - `sqlang agents-md`: CLAUDE.md / AGENTS.md section for using sqlang through the shell (no MCP overhead).
 - Result headers state coverage for name queries (`complete: direct calls and member calls ...`, or what is not included).
-- `sqlang mcp`: `query` (read-only) and `mutate` tools; compact text output by default (`format: json` available); ~530 tokens of tool descriptions.
+- `sqlang mcp`: `query` (read-only) and `mutate` tools; compact text output by default (`format: json` available); about 620 `cl100k_base` tokens of tool descriptions in the current schema.
 - Token benchmark on random targets: `bench/bench_repo.py`.
 
 ### Performance

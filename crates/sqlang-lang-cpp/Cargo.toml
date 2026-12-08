@@ -1,0 +1,10 @@
+[package]
+name = "sqlang-lang-cpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+sqlang-core.workspace = true
+tree-sitter = "0.25"
+tree-sitter-cpp = "0.23"

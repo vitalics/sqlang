@@ -145,6 +145,38 @@ const CASES: &[Case] = &[
         arg_source: "fun run(){tri(1, 2, 3)}\n",
         arg_after: "fun run(){tri(1, 99, 3)}\n",
     },
+    Case {
+        lang: &sqlang_lang_c::C,
+        file: "a.c",
+        source: "#include \"util.h\"\n\nint target(int a) {\n  return a;\n}\n\nvoid unused(void) {}\n\nvoid run(void) { obj.svc.old_name(1); }\n",
+        target: "target",
+        target_stmt_prefix: "int target",
+        unused: "unused",
+        old_method: "old_name",
+        renamed_call: "obj.svc.new_name(1)",
+        import: ("util.h", None),
+        realiased: None,
+        test_fn: None,
+        broken: "int (",
+        arg_source: "void run(void){tri(1, 2, 3);}\n",
+        arg_after: "void run(void){tri(1, 99, 3);}\n",
+    },
+    Case {
+        lang: &sqlang_lang_cpp::Cpp,
+        file: "a.cpp",
+        source: "#include \"util.hpp\"\n\nint target(int a) {\n  return a;\n}\n\nvoid unused(void) {}\n\nvoid run() { obj.svc.old_name(1); }\n",
+        target: "target",
+        target_stmt_prefix: "int target",
+        unused: "unused",
+        old_method: "old_name",
+        renamed_call: "obj.svc.new_name(1)",
+        import: ("util.hpp", None),
+        realiased: None,
+        test_fn: None,
+        broken: "int (",
+        arg_source: "void run(){tri(1, 2, 3);}\n",
+        arg_after: "void run(){tri(1, 99, 3);}\n",
+    },
 ];
 
 fn registry() -> Registry {
@@ -156,6 +188,8 @@ fn registry() -> Registry {
         .register(sqlang_lang_csharp::CSharp)
         .register(sqlang_lang_java::Java)
         .register(sqlang_lang_kotlin::Kotlin)
+        .register(sqlang_lang_cpp::Cpp)
+        .register(sqlang_lang_c::C)
 }
 
 struct Dir(PathBuf);

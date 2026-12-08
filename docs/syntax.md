@@ -210,8 +210,12 @@ SELECT function AS f (name, path, line) FROM 'src/**/*.ts'
 - **Speed:** `ON a.x = b.y` (an equality between the two sides, optionally `AND` other conditions) uses a hash join. Any other `ON` (`LIKE`, `<`) compares every pair, which is fine for thousands of rows and slow for millions.
 - WHERE conditions that use only one side are applied while scanning that side, when the join cannot null it out. Results are the same either way; only the speed differs.
 
+Additional metadata examples:
+
+```sql
 -- generic interfaces whose first type parameter is constrained
-SELECT interface AS i (name, generics, path, line) FROM '*.ts' WHERE i.generics[0] LIKE '% extends %'
+SELECT interface AS i (name, generics, path, line) FROM '*.ts' WHERE i.generics[0] LIKE '% extends %';
 
 -- classes extending a base class
-SELECT class AS c (name, path, line) FROM '*.ts' WHERE c.extra.extends LIKE 'Base%'
+SELECT class AS c (name, path, line) FROM '*.ts' WHERE c.extra.extends LIKE 'Base%';
+```

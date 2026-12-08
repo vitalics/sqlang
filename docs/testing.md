@@ -48,4 +48,4 @@ CARGO_TARGET_DIR=target/cov-codex cargo llvm-cov --workspace --no-fail-fast --su
 CARGO_TARGET_DIR=target/cov-codex cargo llvm-cov report --show-missing-lines --summary-only
 ```
 
-On the 2026-12-02 checkout, the workspace line coverage was 95.91%; `sqlang-core/src/explain.rs` was 94.84% and `sqlang-cli/src/main.rs` was 93.47%. These numbers are a snapshot, not a test threshold.
+On the 2026-12-07 checkout, the workspace line coverage was 95.49%; the C backend was 96.69%, C++ 91.07%, `sqlang-core/src/explain.rs` 92.77% and `sqlang-cli/src/main.rs` 93.33%. These numbers are a snapshot, not a test threshold.

@@ -17,6 +17,8 @@ sqlang-scip = { path = "crates/sqlang-scip" }
 sqlang-lang-csharp = { path = "crates/sqlang-lang-csharp" }
 sqlang-lang-java = { path = "crates/sqlang-lang-java" }
 sqlang-lang-kotlin = { path = "crates/sqlang-lang-kotlin" }
+sqlang-lang-c = { path = "crates/sqlang-lang-c" }
+sqlang-lang-cpp = { path = "crates/sqlang-lang-cpp" }
 sqlang-lang-docker = { path = "crates/sqlang-lang-docker" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

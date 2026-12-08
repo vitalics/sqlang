@@ -53,7 +53,7 @@ fn matches_dockerfile_names_and_rejects_dangling_continuation() {
 fn metadata_path_variants_and_spans_only() {
     assert_eq!(Docker.id(), "docker");
     assert_eq!(Docker.extensions(), ["dockerfile"]);
-    assert!(!Docker.version().is_empty());
+    assert_eq!(Docker.version(), concat!(env!("CARGO_PKG_VERSION"), "+1"));
     assert_eq!(
         Docker.kinds().iter().map(|k| k.name).collect::<Vec<_>>(),
         ["stage", "instruction", "variable"]
@@ -80,6 +80,7 @@ fn metadata_path_variants_and_spans_only() {
         .extract_spans(Path::new("Dockerfile"), source)
         .unwrap();
     assert_eq!(rows.len(), 3);
+    assert_eq!(spans.len(), rows.len());
     assert_eq!(rows[0].name, "alpine:3.20");
     assert_eq!((rows[0].line, rows[0].column), (3, 3));
     assert_eq!(rows[1].name, "EMPTY");
