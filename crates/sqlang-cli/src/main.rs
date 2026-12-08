@@ -1,5 +1,6 @@
 mod compact;
 mod mcp;
+mod self_update;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -38,6 +39,7 @@ Usage: sqlang [flags] \"SELECT call AS c FROM '*.test.ts' WHERE c.args[0] = 'x' 
        sqlang mcp [cache flags]   # MCP server over stdio
        sqlang index [--index-location <path>]   # build the name index
        sqlang agents-md           # print a CLAUDE.md / AGENTS.md section: use sqlang via the shell
+       sqlang self-update [--check] [--version <vX.Y.Z>]   # update from GitHub Releases
 
 Flags:
   -h, --help                  show this help and exit
@@ -128,6 +130,19 @@ fn main() -> ExitCode {
     if args.first().is_some_and(|a| a == "agents-md") {
         print!("{}", agents_md(&registry()));
         return ExitCode::SUCCESS;
+    }
+    if args.first().is_some_and(|a| a == "self-update") {
+        args.remove(0);
+        return match self_update::run(args) {
+            Ok(message) => {
+                println!("{message}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("self-update: {e}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let is_mcp = args.first().is_some_and(|a| a == "mcp");
     let is_index = args.first().is_some_and(|a| a == "index");

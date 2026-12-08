@@ -10,6 +10,7 @@ sqlang help
 sqlang index [--index-location <path>]
 sqlang mcp [cache, name-index, and SCIP flags]
 sqlang agents-md
+sqlang self-update [--check] [--version <vX.Y.Z>]
 ```
 
 Quote the statement so your shell does not expand globs or interpret operators:

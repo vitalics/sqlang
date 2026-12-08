@@ -3,6 +3,9 @@ name = "sqlang-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Query and refactor source code with SQL"
+readme = "../../README.md"
 
 [[bin]]
 name = "sqlang"
@@ -35,6 +38,14 @@ sqlang-lang-cpp = { workspace = true, optional = true }
 sqlang-lang-docker = { workspace = true, optional = true }
 sqlang-scip.workspace = true
 serde_json.workspace = true
+ureq = "2.12"
+sha2 = "0.10"
+hex = "0.4"
+flate2 = "1"
+tar = "0.4"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+self-replace = "1.5"
+tempfile = "3"
 
 [dev-dependencies]
 scip = "0.10"

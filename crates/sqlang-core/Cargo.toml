@@ -3,6 +3,8 @@ name = "sqlang-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "SQL query engine and source refactoring core for SQL-lang"
 
 [dependencies]
 thiserror.workspace = true

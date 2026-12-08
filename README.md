@@ -46,20 +46,36 @@ SQL-lang is not a type checker, data-flow analyzer, linter, or replacement for c
 
 ## Installation
 
-Prebuilt binaries are attached to [GitHub Releases](https://github.com/vitalics/sqlang/releases). Each release contains macOS (Intel and Apple Silicon), Linux (x86_64 and ARM64), and Windows (x86_64) archives plus `SHA256SUMS`.
+### Homebrew (macOS and Linux)
+
+```bash
+brew install vitalics/tap/sqlang
+sqlang help
+```
+
+### Cargo
+
+```bash
+cargo install sqlang-cli --locked
+sqlang help
+```
+
+### Prebuilt binaries
+
+Binaries are attached to [GitHub Releases](https://github.com/vitalics/sqlang/releases). Each release contains macOS (Intel and Apple Silicon), Linux (x86_64 and ARM64), and Windows (x86_64) archives plus `SHA256SUMS`.
 
 ### macOS and Linux
 
 Download the archive for your platform, extract it, and put `sqlang` on your `PATH`. For example, on Apple Silicon:
 
 ```bash
-curl -LO https://github.com/vitalics/sqlang/releases/latest/download/sqlang-v0.1.0-aarch64-apple-darwin.tar.gz
-tar -xzf sqlang-v0.1.0-aarch64-apple-darwin.tar.gz
+curl -LO https://github.com/vitalics/sqlang/releases/latest/download/sqlang-v0.2.0-aarch64-apple-darwin.tar.gz
+tar -xzf sqlang-v0.2.0-aarch64-apple-darwin.tar.gz
 install sqlang /usr/local/bin/sqlang
 sqlang help
 ```
 
-Replace `v0.1.0` and `aarch64-apple-darwin` with the release and target you need. See [Installation](docs/installation.md) for every target, checksum verification, Windows instructions, and troubleshooting.
+Replace `v0.2.0` and `aarch64-apple-darwin` with the release and target you need. See [Installation](docs/installation.md) for every target, checksum verification, Windows instructions, and troubleshooting.
 
 ### Build from source
 
@@ -71,6 +87,18 @@ cd sqlang
 cargo install --locked --path crates/sqlang-cli
 sqlang help
 ```
+
+## Updating
+
+Standalone binary installations can update themselves:
+
+```bash
+sqlang self-update --check       # check without downloading
+sqlang self-update               # install the latest release
+sqlang self-update --version v0.2.0
+```
+
+The updater verifies the archive against the release's SHA-256 checksum before replacing the executable. Use `brew upgrade sqlang` for Homebrew or `cargo install sqlang-cli --locked --force` for Cargo installations. See [Distribution and updates](docs/distribution.md).
 
 ## Quick start
 
@@ -340,6 +368,7 @@ On the measured repositories, returning a specific definition or test used rough
 
 - [Installation](docs/installation.md) — binaries, source builds, checksums, PATH setup.
 - [CLI guide](docs/cli.md) — commands, flags, output formats, shell scripting, exit codes.
+- [Distribution and updates](docs/distribution.md) — Homebrew, Cargo, standalone updates, and updater safety.
 - [Query syntax](docs/syntax.md) — SELECT, expressions, JOIN, aggregation, EXPLAIN.
 - [Query cookbook](#query-examples) — common examples; language-specific details are under [Kinds](docs/kinds.md).
 

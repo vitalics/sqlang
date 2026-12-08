@@ -3,6 +3,8 @@ name = "sqlang-lang-kotlin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "Kotlin backend for SQL-lang"
 
 [dependencies]
 sqlang-core.workspace = true

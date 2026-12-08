@@ -3,6 +3,8 @@ name = "sqlang-lang-js"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "JavaScript and TypeScript backend for SQL-lang"
 
 [dependencies]
 sqlang-core.workspace = true

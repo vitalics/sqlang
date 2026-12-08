@@ -6,6 +6,7 @@ SQL-lang queries source code as structured rows and plans reviewable source edit
 
 - [Installation](installation.md): release binaries, supported targets, checksums, source builds, minimal backend builds, and troubleshooting.
 - [CLI guide](cli.md): commands, flags, compact and JSON output, shell pipelines, and exit status.
+- [Distribution and updates](distribution.md): Homebrew, Cargo, standalone binaries, and `self-update`.
 - [Main README](../README.md): quick start and examples across languages.
 
 A first query:

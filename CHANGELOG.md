@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.0 — 2026-12-08
+
+### Distribution and updates
+- `sqlang self-update` installs the latest GitHub release for the current platform; `--check` only reports availability and `--version <tag>` selects a release.
+- Downloads are limited in size, verified against the release's `SHA256SUMS`, unpacked in memory, and installed with an atomic executable replacement. Failed downloads or checksum mismatches leave the current binary untouched.
+- Standalone binaries are available for macOS, Linux, and Windows. Package-manager installations use `brew upgrade` or `cargo install --force` instead.
+- Added crates.io package metadata and versioned workspace dependencies.
+- Added the `vitalics/tap` Homebrew formula.
+
 ## 0.1.0 — 2026-12-08
 
 First version.

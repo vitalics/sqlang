@@ -1,4 +1,4 @@
-.TH SQLANG 1 "December 2, 2026" "SQL-lang 0.1.0" "User Commands"
+.TH SQLANG 1 "December 2, 2026" "SQL-lang 0.2.0" "User Commands"
 .SH NAME
 sqlang \- query and refactor source code with SQL-like statements
 .SH SYNOPSIS
@@ -12,6 +12,9 @@ sqlang \- query and refactor source code with SQL-like statements
 .br
 .B sqlang mcp
 .RI [ options ]
+.br
+.B sqlang self-update
+.RI [ --check ] [ --version " tag ]"
 .SH DESCRIPTION
 .B sqlang
 searches source files under the current working directory. It extracts code
@@ -115,6 +118,15 @@ standard error.
 Serve the query and mutate tools over JSON-RPC on standard input and output.
 Cache, SCIP, and name-index options may be supplied. See the project MCP
 documentation for the tool schemas.
+.TP
+.B self-update
+Update a standalone installation from GitHub Releases. Verify the selected
+archive against SHA256SUMS before atomically replacing the executable.
+.B --check
+only reports availability and
+.B --version
+selects a specific tag. Homebrew and Cargo installations should be updated
+through their package manager instead.
 .SH OUTPUT AND SAFETY
 Ordinary SELECT output shows a path, line and column range, node kind, name,
 and source text. A JOIN prints numbered rows and NULL for an unmatched side.
