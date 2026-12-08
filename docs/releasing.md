@@ -82,6 +82,7 @@ Crates.io versions are immutable. If a package fails, fix it and release a new p
 After the GitHub release assets exist, update `Formula/sqlang.rb` in [vitalics/homebrew-tap](https://github.com/vitalics/homebrew-tap) with the new version and platform SHA-256 digests. Test both installation and the formula:
 
 ```bash
+brew trust vitalics/tap
 brew install vitalics/tap/sqlang
 brew test sqlang
 ```

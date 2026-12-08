@@ -7,6 +7,7 @@ SQL-lang is distributed as prebuilt GitHub Release archives, a Homebrew formula,
 On macOS or Linux with [Homebrew](https://brew.sh):
 
 ```bash
+brew trust vitalics/tap
 brew install vitalics/tap/sqlang
 sqlang help
 ```

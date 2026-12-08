@@ -49,6 +49,7 @@ SQL-lang is not a type checker, data-flow analyzer, linter, or replacement for c
 ### Homebrew (macOS and Linux)
 
 ```bash
+brew trust vitalics/tap
 brew install vitalics/tap/sqlang
 sqlang help
 ```

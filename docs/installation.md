@@ -5,6 +5,7 @@ SQL-lang is a single command-line binary with all supported language backends en
 ## Homebrew
 
 ```bash
+brew trust vitalics/tap
 brew install vitalics/tap/sqlang
 sqlang help
 ```
