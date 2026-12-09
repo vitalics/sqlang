@@ -368,6 +368,7 @@ fn mutate(
             "applied": applied,
             "files": files,
             "edits": plan.edits(),
+            "matched": plan.matched,
             "diff": plan.diff(),
             "warnings": plan.warnings,
         });
@@ -377,7 +378,7 @@ fn mutate(
     }
     let n = plan.changes.len();
     if plan.is_empty() {
-        eprintln!("no changes");
+        eprintln!("matched {} rows, result identical", plan.matched);
     } else if applied {
         eprintln!("applied {} edit(s) in {n} file(s)", plan.edits());
     } else {

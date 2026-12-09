@@ -5,11 +5,11 @@ use std::path::Path;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrowFunctionExpression, CallExpression, Class, ExportDefaultDeclaration,
+    AccessorProperty, Argument, ArrowFunctionExpression, CallExpression, Class, ExportDefaultDeclaration,
     ExportDeclaration, ExportDefaultDeclarationKind, ExportFromDeclaration, ExportNamedDeclaration,
     ExportSpecifier, Expression, ImportDeclaration, ImportDeclarationSpecifier, ModuleExportName, ExpressionStatement, Function,
     VariableDeclaration,
-    MethodDefinition, TSEnumDeclaration, TSExternalModuleDeclaration, TSInterfaceDeclaration, TSNamespaceDeclaration,
+    MethodDefinition, PropertyDefinition, PropertyKey, TSAccessibility, TSEnumDeclaration, TSExternalModuleDeclaration, TSInterfaceDeclaration, TSNamespaceDeclaration,
     TSTypeAliasDeclaration, TSTypeParameterDeclaration, VariableDeclarator,
 };
 use oxc_ast_visit::{Visit, walk};
@@ -32,6 +32,7 @@ const KINDS: &[KindDef] = &[
     KindDef::new("enum", Category::Type, "TS enum"),
     KindDef::new("typeAlias", Category::Type, "TS type alias: type X = ..."),
     KindDef::new("variable", Category::Variable, "variable declarator"),
+    KindDef::new("field", Category::Variable, "class property definition"),
     KindDef::new("namespace", Category::Module, "TS namespace: namespace X {}"),
     KindDef::new("module", Category::Module, "TS ambient module: declare module 'x' {}"),
     KindDef::new("import", Category::Import, "one imported binding: import { a as b } from 'x'"),
@@ -55,7 +56,7 @@ impl Language for JavaScript {
 
     fn version(&self) -> &'static str {
         // Bump the suffix when rows change without a crate version bump.
-        concat!(env!("CARGO_PKG_VERSION"), "+1")
+        concat!(env!("CARGO_PKG_VERSION"), "+2")
     }
 
     fn kinds(&self) -> &'static [KindDef] {
@@ -402,6 +403,38 @@ impl<'a> Visit<'a> for Collector<'_> {
         row.extra.insert("async".into(), Value::Bool(it.r#async));
         self.push(row);
         walk::walk_arrow_function_expression(self, it);
+    }
+
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        let mut row = Row::new("field", it.span, self.text(it.key.span()).to_owned())
+            .named(Some(it.key.span()))
+            .statement(true);
+        row.extra.insert("static".into(), Value::Bool(it.r#static));
+        row.extra.insert("readonly".into(), Value::Bool(it.readonly));
+        row.extra.insert("private".into(), Value::Bool(
+            matches!(it.key, PropertyKey::PrivateIdentifier(_)) || it.accessibility == Some(TSAccessibility::Private)
+        ));
+        if let Some(annotation) = &it.type_annotation {
+            row.extra.insert("type".into(), Value::Str(self.text(annotation.type_annotation.span()).to_owned()));
+        }
+        self.push(row);
+        walk::walk_property_definition(self, it);
+    }
+
+    fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
+        let mut row = Row::new("field", it.span, self.text(it.key.span()).to_owned())
+            .named(Some(it.key.span()))
+            .statement(true);
+        row.extra.insert("static".into(), Value::Bool(it.r#static));
+        row.extra.insert("readonly".into(), Value::Bool(false));
+        row.extra.insert("private".into(), Value::Bool(
+            matches!(it.key, PropertyKey::PrivateIdentifier(_)) || it.accessibility == Some(TSAccessibility::Private)
+        ));
+        if let Some(annotation) = &it.type_annotation {
+            row.extra.insert("type".into(), Value::Str(self.text(annotation.type_annotation.span()).to_owned()));
+        }
+        self.push(row);
+        walk::walk_accessor_property(self, it);
     }
 
     fn visit_method_definition(&mut self, it: &MethodDefinition<'a>) {

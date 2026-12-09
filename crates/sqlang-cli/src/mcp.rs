@@ -293,11 +293,14 @@ fn call_mutate(args: &Json, registry: &Registry, ixs: &Indexes) -> Json {
     }
     if args.get("format").and_then(Json::as_str) != Some("json") {
         let verb = if applied { "applied" } else { "dry run (apply=true to write)" };
-        let mut text = format!("{verb}: {} edit(s) in {} file(s)", plan.edits(), plan.changes.len());
+        let mut text = if plan.is_empty() {
+            format!("matched {} rows, result identical\n", plan.matched)
+        } else {
+            format!("{verb}: {} edit(s) in {} file(s)\n", plan.edits(), plan.changes.len())
+        };
         for w in &plan.warnings {
             text.push_str(&format!("\n! {w}"));
         }
-        text.push('\n');
         text.push_str(&plan.diff());
         return json!({ "content": [{ "type": "text", "text": text }], "isError": false });
     }
@@ -309,6 +312,7 @@ fn call_mutate(args: &Json, registry: &Registry, ixs: &Indexes) -> Json {
     let body = json!({
         "applied": applied,
         "edits": plan.edits(),
+        "matched": plan.matched,
         "files": files,
         "diff": plan.diff(),
         "warnings": plan.warnings,

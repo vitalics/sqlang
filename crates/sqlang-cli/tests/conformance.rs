@@ -3,9 +3,18 @@
 //! something an agent relies on (navigation, rename, delete, safety).
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sqlang_core::{CodeNode, Language, Options, Registry, Value, execute, parse_statement, plan};
+
+struct DocCase {
+    source: &'static str,
+    value: &'static str,
+    expected: &'static str,
+    without_value: &'static str,
+    without_expected: &'static str,
+}
 
 struct Case {
     lang: &'static dyn Language,
@@ -30,6 +39,7 @@ struct Case {
     /// A valid three-argument call used for argument replacement.
     arg_source: &'static str,
     arg_after: &'static str,
+    doc: Option<DocCase>,
 }
 
 const CASES: &[Case] = &[
@@ -48,6 +58,13 @@ const CASES: &[Case] = &[
         broken: "function (",
         arg_source: "tri(1, 2, 3);\n",
         arg_after: "tri(1, 99, 3);\n",
+        doc: Some(DocCase {
+            source: "/** Old doc. */\nexport function target() {}\n",
+            value: "/** New doc. */\nexport function target(a: number) {\n  return a;\n}",
+            expected: "/** New doc. */\nexport function target(a: number) {\n  return a;\n}\n",
+            without_value: "export function target(a: number) {\n  return a;\n}",
+            without_expected: "/** Old doc. */\nexport function target(a: number) {\n  return a;\n}\n",
+        }),
     },
     Case {
         lang: &sqlang_lang_py::Python,
@@ -64,6 +81,13 @@ const CASES: &[Case] = &[
         broken: "def (:",
         arg_source: "tri(1, 2, 3)\n",
         arg_after: "tri(1, 99, 3)\n",
+        doc: Some(DocCase {
+            source: "# Old doc.\ndef target():\n    pass\n",
+            value: "# New doc.\ndef target(a):\n    return a",
+            expected: "# New doc.\ndef target(a):\n    return a\n",
+            without_value: "def target(a):\n    return a",
+            without_expected: "# Old doc.\ndef target(a):\n    return a\n",
+        }),
     },
     Case {
         lang: &sqlang_lang_rust::Rust,
@@ -80,6 +104,13 @@ const CASES: &[Case] = &[
         broken: "fn (",
         arg_source: "fn run(){tri(1, 2, 3); }\n",
         arg_after: "fn run(){tri(1, 99, 3); }\n",
+        doc: Some(DocCase {
+            source: "/// Old doc.\npub fn target() {}\n",
+            value: "/// New doc.\npub fn target(a: i32) -> i32 {\n    a\n}",
+            expected: "/// New doc.\npub fn target(a: i32) -> i32 {\n    a\n}\n",
+            without_value: "pub fn target(a: i32) -> i32 {\n    a\n}",
+            without_expected: "/// Old doc.\npub fn target(a: i32) -> i32 {\n    a\n}\n",
+        }),
     },
     Case {
         lang: &sqlang_lang_go::Go,
@@ -96,6 +127,13 @@ const CASES: &[Case] = &[
         broken: "func (",
         arg_source: "package p\nfunc run(){tri(1, 2, 3)}\n",
         arg_after: "package p\nfunc run(){tri(1, 99, 3)}\n",
+        doc: Some(DocCase {
+            source: "package p\n\n// Old doc.\nfunc Target() {}\n",
+            value: "// New doc.\nfunc Target(a int) int {\n\treturn a\n}",
+            expected: "package p\n\n// New doc.\nfunc Target(a int) int {\n\treturn a\n}\n",
+            without_value: "func Target(a int) int {\n\treturn a\n}",
+            without_expected: "package p\n\n// Old doc.\nfunc Target(a int) int {\n\treturn a\n}\n",
+        }),
     },
     Case {
         lang: &sqlang_lang_csharp::CSharp,
@@ -112,6 +150,7 @@ const CASES: &[Case] = &[
         broken: "void (",
         arg_source: "class C { void Run(){tri(1, 2, 3);} }\n",
         arg_after: "class C { void Run(){tri(1, 99, 3);} }\n",
+        doc: None,
     },
     Case {
         lang: &sqlang_lang_java::Java,
@@ -128,6 +167,7 @@ const CASES: &[Case] = &[
         broken: "void (",
         arg_source: "class C { void run(){tri(1, 2, 3);} }\n",
         arg_after: "class C { void run(){tri(1, 99, 3);} }\n",
+        doc: None,
     },
     Case {
         lang: &sqlang_lang_kotlin::Kotlin,
@@ -144,6 +184,7 @@ const CASES: &[Case] = &[
         broken: "fun (",
         arg_source: "fun run(){tri(1, 2, 3)}\n",
         arg_after: "fun run(){tri(1, 99, 3)}\n",
+        doc: None,
     },
     Case {
         lang: &sqlang_lang_c::C,
@@ -160,6 +201,7 @@ const CASES: &[Case] = &[
         broken: "int (",
         arg_source: "void run(void){tri(1, 2, 3);}\n",
         arg_after: "void run(void){tri(1, 99, 3);}\n",
+        doc: None,
     },
     Case {
         lang: &sqlang_lang_cpp::Cpp,
@@ -176,6 +218,7 @@ const CASES: &[Case] = &[
         broken: "int (",
         arg_source: "void run(){tri(1, 2, 3);}\n",
         arg_after: "void run(){tri(1, 99, 3);}\n",
+        doc: None,
     },
 ];
 
@@ -228,9 +271,10 @@ fn slice(case: &Case, span: Option<(usize, usize)>) -> Option<&'static str> {
 fn planned(case: &Case, dir: &Dir, sql: &str) -> Result<String, String> {
     let st = parse_statement(sql).map_err(|e| e.to_string())?;
     let p = plan(&st, &registry(), &Options::new(&dir.0)).map_err(|e| e.to_string())?;
-    Ok(p.changes
-        .first()
-        .map_or_else(|| case.source.to_owned(), |c| c.after.clone()))
+    Ok(p.changes.first().map_or_else(
+        || std::fs::read_to_string(dir.0.join(case.file)).unwrap(),
+        |c| c.after.clone(),
+    ))
 }
 
 fn each(test: impl Fn(&Case)) {
@@ -652,4 +696,63 @@ fn set_args_refuses_rust_macro_argument_mismatch() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("cannot locate args[1] safely"), "{err}");
+}
+
+
+#[test]
+fn upsert_with_doc_comment_replaces_old_attached_doc_comment() {
+    each(|c| {
+        let Some(doc) = &c.doc else { return };
+        let d = Dir::new(c);
+        std::fs::write(d.0.join(c.file), doc.source).unwrap();
+        let sql = format!("UPSERT function INTO '{}' VALUES ('{}')", c.file, doc.value);
+        let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert_eq!(after, doc.expected, "{}", c.lang.id());
+    });
+}
+
+#[test]
+fn upsert_without_doc_comment_keeps_old_attached_doc_comment() {
+    each(|c| {
+        let Some(doc) = &c.doc else { return };
+        let d = Dir::new(c);
+        std::fs::write(d.0.join(c.file), doc.source).unwrap();
+        let sql = format!("UPSERT function INTO '{}' VALUES ('{}')", c.file, doc.without_value);
+        let after = planned(c, &d, &sql).unwrap_or_else(|e| panic!("{}: {e}", c.lang.id()));
+        assert_eq!(after, doc.without_expected, "{}", c.lang.id());
+    });
+}
+
+#[test]
+fn identical_update_reports_matched_rows_without_changes() {
+    let c = &CASES[0];
+    let d = Dir::new(c);
+    let output = Command::new(env!("CARGO_BIN_EXE_sqlang"))
+        .current_dir(&d.0)
+        .args(["--compact", "UPDATE function AS f FROM 'a.ts' SET f.text = f.text WHERE f.name = 'target'"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("matched 1 rows, result identical"));
+}
+
+#[test]
+fn zero_match_update_and_delete_are_cli_errors() {
+    each(|c| {
+        let d = Dir::new(c);
+        for operation in ["UPDATE function AS f", "DELETE function AS f"] {
+            let mut sql = format!("{operation} FROM '{}' WHERE f.name = 'zz_absent'", c.file);
+            if operation.starts_with("UPDATE") {
+                sql = format!("{operation} FROM '{}' SET f.name = 'other' WHERE f.name = 'zz_absent'", c.file);
+            }
+            let output = Command::new(env!("CARGO_BIN_EXE_sqlang"))
+                .current_dir(&d.0)
+                .arg("--compact")
+                .arg(&sql)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{}: {sql}", c.lang.id());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("0 rows matched"), "{}: {sql}", c.lang.id());
+        }
+    });
 }

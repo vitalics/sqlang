@@ -94,6 +94,19 @@ fn compact_is_the_default_format() {
 }
 
 #[test]
+fn mutate_zero_matches_is_a_tool_error() {
+    let r = session(&[json!({
+        "jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"mutate","arguments":{
+                "sql":"UPDATE function AS f FROM '*.test.ts' SET f.name = 'other' WHERE f.name = 'zz_absent'"
+            }
+        }
+    })]);
+    assert_eq!(r[0]["result"]["isError"], true);
+    assert_eq!(r[0]["result"]["content"][0]["text"], "EditError: 0 rows matched");
+}
+
+#[test]
 fn tool_descriptions_stay_short() {
     let r = session(&[json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})]);
     let tools = r[0]["result"]["tools"].to_string();

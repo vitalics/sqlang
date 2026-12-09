@@ -170,6 +170,9 @@ fn target_rows(q: &Query, registry: &Registry, opts: &Options) -> Result<(Vec<Co
 
 fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opts: &Options) -> Result<Plan, Error> {
     let (rows, warnings) = target_rows(target, registry, opts)?;
+    if rows.is_empty() {
+        return Err(Error::Edit("0 rows matched".into()));
+    }
     let mut b = Builder::default();
     let mut sources: std::collections::HashMap<PathBuf, String> = Default::default();
     for n in &rows {
@@ -216,11 +219,15 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
     }
     let mut plan = b.build(registry, opts.cwd, Overlap::Reject)?;
     plan.warnings.splice(0..0, warnings);
+    plan.matched = rows.len();
     Ok(plan)
 }
 
 fn plan_delete(target: &Query, registry: &Registry, opts: &Options) -> Result<Plan, Error> {
     let (rows, warnings) = target_rows(target, registry, opts)?;
+    if rows.is_empty() {
+        return Err(Error::Edit("0 rows matched".into()));
+    }
     let mut b = Builder::default();
     let mut sources: std::collections::HashMap<PathBuf, String> = Default::default();
     for n in &rows {
@@ -246,6 +253,7 @@ fn plan_delete(target: &Query, registry: &Registry, opts: &Options) -> Result<Pl
     }
     let mut plan = b.build(registry, opts.cwd, Overlap::DropContained)?;
     plan.warnings.splice(0..0, warnings);
+    plan.matched = rows.len();
     Ok(plan)
 }
 
@@ -377,11 +385,16 @@ fn plan_rename(target: &RenameTarget, to: &str, registry: &Registry, opts: &Opti
     let index = opts
         .symbols
         .ok_or_else(|| Error::Edit("RENAME needs a semantic index: pass --scip <index.scip>".into()))?;
+    let mut matched = 0;
     // (symbol, document for file-local symbols)
     let (symbol, local_doc): (String, Option<PathBuf>) = match target {
         RenameTarget::Symbol(s) => (s.clone(), None),
         RenameTarget::Query(q) => {
             let (rows, _) = target_rows(q, registry, opts)?;
+            if rows.is_empty() {
+                return Err(Error::Edit("0 rows matched".into()));
+            }
+            matched = rows.len();
             let mut found: Vec<(String, Option<PathBuf>)> = Vec::new();
             for r in &rows {
                 if let Some(Value::Str(sym)) = r.extra.get("symbol") {
@@ -443,7 +456,9 @@ fn plan_rename(target: &RenameTarget, to: &str, registry: &Registry, opts: &Opti
             b.add(&path, Some(&src), TextEdit { start: o.start, end: o.end, text: to.to_owned() });
         }
     }
-    b.build(registry, opts.cwd, Overlap::Reject)
+    let mut plan = b.build(registry, opts.cwd, Overlap::Reject)?;
+    plan.matched = matched;
+    Ok(plan)
 }
 
 /// Dry run of a write statement. `SELECT` is rejected: use `execute`.

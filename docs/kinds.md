@@ -71,7 +71,7 @@ operators, lambdas and namespaces as detailed below. Dockerfile has `stage`
 | `variable` | variable | `const` / `let` / `var` | `let` | `var`, `:=` | local | local | assignment |
 | `constant` | variable | | `const` | `const` | `const` | | |
 | `static` | variable | | `static` | | | | |
-| `field` | variable | | struct field | struct field | field | field | |
+| `field` | variable | class property | struct field | struct field | field | field | |
 | `module` | module | `declare module 'x'` | `mod` | | | | module file |
 | `namespace` | module | `namespace` | | | `namespace` | | |
 | `package` | module | | | `package` | | `package` | |
@@ -102,6 +102,10 @@ SELECT * AS x FROM '*.ts' WHERE x.generics[0] LIKE '% extends %'
 ```
 
 Empty `generics` is omitted from output.
+
+## JavaScript / TypeScript specifics
+
+`field` covers class property definitions, including `readonly`, `static`, `accessor`, `#private`, decorators, and TS `declare` fields. `extra.static`, `extra.readonly`, and `extra.private` are booleans; `extra.type` contains the annotation text when present. `name_span` covers only the property key and `stmt_span` the complete member.
 
 ## Rust specifics
 

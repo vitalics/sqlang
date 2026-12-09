@@ -49,6 +49,8 @@ pub struct FileChange {
 pub struct Plan {
     pub changes: Vec<FileChange>,
     pub warnings: Vec<String>,
+    /// Rows selected by UPDATE / DELETE / RENAME, even when edits are identical.
+    pub matched: usize,
     /// Canonical working directory every change must stay inside.
     pub root: PathBuf,
 }
