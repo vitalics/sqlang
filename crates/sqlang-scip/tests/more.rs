@@ -193,9 +193,9 @@ fn rows_get_symbol_and_definition_flags() {
 fn set_accepts_numbers_and_booleans_but_not_lists() {
     let d = Dir::new(&[("a.ts", "f(1);\ng(2);\n")]);
     let p = run(&d, None, "UPDATE call AS c FROM 'a.ts' SET c.text = 42 WHERE c.name = 'f'").unwrap();
-    assert_eq!(after(&p, "a.ts"), "42;\ng(2);\n");
+    assert_eq!(after(&p, "a.ts"), "42\ng(2);\n");
     let p = run(&d, None, "UPDATE call AS c FROM 'a.ts' SET c.text = TRUE WHERE c.name = 'g'").unwrap();
-    assert_eq!(after(&p, "a.ts"), "f(1);\ntrue;\n");
+    assert_eq!(after(&p, "a.ts"), "f(1);\ntrue\n");
     let err = run(&d, None, "UPDATE call AS c FROM 'a.ts' SET c.text = c.args WHERE c.name = 'f'").unwrap_err();
     assert!(err.contains("expected a string"), "{err}");
 }

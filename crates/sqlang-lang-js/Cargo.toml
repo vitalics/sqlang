@@ -16,6 +16,9 @@ oxc_semantic.workspace = true
 oxc_span.workspace = true
 oxc_syntax.workspace = true
 
+[dev-dependencies]
+proptest = "1"
+
 [[bench]]
 name = "traversal"
 harness = false

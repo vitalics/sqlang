@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Refactoring
+- JS/TS class properties are queryable as `field` rows with `static`, `readonly`, `private`, and type-annotation metadata, including `accessor`, `#private`, decorated, and `declare` fields.
+- `UPDATE ... SET text` on a single-specifier JS/TS import replaces the whole declaration; multi-specifier imports return a clear error instead of invalid syntax.
+- `UPDATE` and `UPSERT` replacement text with a leading doc comment replaces attached old doc comments instead of duplicating them. JS/TS, Rust, Python, and Go doc comments are supported.
+- Zero-match `UPDATE`, `DELETE`, and query-based `RENAME` fail with `0 rows matched` (CLI exit code 1; MCP tool error). Identical edits report `matched N rows, result identical`.
+
+### Verification
+- Added libFuzzer targets for JS extraction, UPSERT round trips, and query parsing, plus a 256-case UPSERT property test and diff-scoped mutation testing.
+
 ## 0.2.0 — 2026-12-08
 
 ### Distribution and updates

@@ -82,7 +82,9 @@ pub fn attached_doc_span(source: &str, stmt_start: usize, line: &[&str], block: 
             cursor = start;
             continue;
         }
-        let Some((_, close)) = block.iter().find(|(_, close)| text.ends_with(close)) else { break };
+        if !block.iter().any(|(_, close)| text.ends_with(close)) {
+            break;
+        }
         let mut block_start = None;
         let mut scan = start;
         loop {
@@ -98,7 +100,6 @@ pub fn attached_doc_span(source: &str, stmt_start: usize, line: &[&str], block: 
             scan = source[..previous_end].rfind('\n').map_or(0, |i| i + 1);
         }
         let Some(start) = block_start else { break };
-        let _ = close;
         cursor = start;
     }
     (cursor != original).then_some(cursor)

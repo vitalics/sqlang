@@ -199,7 +199,7 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
                     let i: usize = f[5..f.len() - 1].parse().unwrap_or(usize::MAX);
                     arg_span(n, &src, i).map_err(|why| Error::Edit(format!("{}: {} '{}': {why}", loc(n, opts.cwd), n.kind, n.name)))?
                 }
-                "text" if n.kind == "import" => {
+                "text" if n.kind == "import" && n.lang == "js" => {
                     let count = n.extra.get("specifiers").and_then(|v| match v {
                         Value::Num(n) => Some(*n as usize),
                         _ => None,
@@ -217,7 +217,7 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
                         .unwrap_or(start);
                     (start, end)
                 }
-                "text" => {
+                "text" if n.kind != "import" => {
                     let (start, end) = n.stmt_span.unwrap_or((n.start, n.end));
                     let start = registry.for_path(&n.file)
                         .filter(|lang| lang.starts_with_doc_comment(&text))

@@ -9,7 +9,13 @@ cargo test                                   # all tests; must stay green
 cargo clippy --all-targets                   # zero warnings, tests included
 CARGO_TARGET_DIR=target/cov-codex cargo llvm-cov --workspace --no-fail-fast --summary-only
 CARGO_TARGET_DIR=target/cov-codex cargo llvm-cov report --show-missing-lines --summary-only
+CARGO_TARGET_DIR=target/mutants cargo mutants -p sqlang-core -p sqlang-lang-js -p sqlang-cli --file crates/sqlang-core/src/mutate.rs --file crates/sqlang-lang-js/src/lib.rs --file crates/sqlang-cli/src/main.rs --in-diff <(git diff b0205d6) -j 4
+cargo +nightly fuzz run js_extract -- -max_total_time=600
+cargo +nightly fuzz run upsert_roundtrip -- -max_total_time=600
+cargo +nightly fuzz run query_parse -- -max_total_time=600
 ```
+
+Mutation testing uses `--in-diff` against the task's base commit; replace `b0205d6` when working on another branch. `.cargo/mutants.toml` runs the full workspace for every mutant so cross-package write behavior is covered. Fuzzing uses the separate nightly `fuzz/` workspace; each target runs for at least 10 minutes.
 
 Use your own `CARGO_TARGET_DIR` for coverage runs (`target/cov-codex`). Sharing a target dir with the other agent makes test binaries disappear mid-run.
 

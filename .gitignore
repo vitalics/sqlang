@@ -2,3 +2,6 @@ target/
 .DS_Store
 .sqlangcache
 .sqlangindex
+fuzz/artifacts/
+fuzz/corpus/
+mutants.out*/

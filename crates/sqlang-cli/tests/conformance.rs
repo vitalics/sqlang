@@ -729,7 +729,7 @@ fn identical_update_reports_matched_rows_without_changes() {
     let d = Dir::new(c);
     let output = Command::new(env!("CARGO_BIN_EXE_sqlang"))
         .current_dir(&d.0)
-        .args(["--compact", "UPDATE function AS f FROM 'a.ts' SET f.text = f.text WHERE f.name = 'target'"])
+        .args(["--compact", "UPDATE function AS f FROM 'a.ts' SET f.text = 'export function target(a: number) {\\n  return a;\\n}' WHERE f.name = 'target'"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0));
