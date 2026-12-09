@@ -16,7 +16,7 @@ use oxc_ast_visit::{Visit, walk};
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType, Span};
 use oxc_syntax::scope::ScopeFlags;
-use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value};
+use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value, attached_doc_span, starts_doc_comment};
 
 /// Value of a function / class argument in `args`.
 pub const FN_PLACEHOLDER: &str = "<fn>";
@@ -77,6 +77,14 @@ impl Language for JavaScript {
     /// miss that file. Accepted: such names are vanishingly rare.
     fn names_in_source(&self) -> bool {
         true
+    }
+
+    fn starts_with_doc_comment(&self, source: &str) -> bool {
+        starts_doc_comment(source, &["///"], &["/**"])
+    }
+
+    fn leading_doc_span(&self, source: &str, stmt_start: usize) -> Option<usize> {
+        attached_doc_span(source, stmt_start, &["///"], &[("/**", "*/")])
     }
 
     /// oxc recovers from most syntax errors; any diagnostic counts here.

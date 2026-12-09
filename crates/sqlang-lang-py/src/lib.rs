@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value};
+use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value, attached_doc_span, starts_doc_comment};
 use tree_sitter::Node;
 
 pub struct Python;
@@ -49,6 +49,14 @@ impl Language for Python {
     }
     fn extract_spans(&self, path: &Path, source: &str) -> Result<Vec<CodeNode>, String> {
         collect(path, source, false)
+    }
+
+    fn starts_with_doc_comment(&self, source: &str) -> bool {
+        starts_doc_comment(source, &["#"], &[])
+    }
+
+    fn leading_doc_span(&self, source: &str, stmt_start: usize) -> Option<usize> {
+        attached_doc_span(source, stmt_start, &["#"], &[])
     }
 }
 

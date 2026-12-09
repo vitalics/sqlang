@@ -25,7 +25,7 @@ use globset::{Glob, GlobSetBuilder};
 use rayon::prelude::*;
 
 pub use cache::{Cache, DEFAULT_LOCATION as DEFAULT_CACHE_LOCATION, Stats as CacheStats, Strategy as CacheStrategy};
-pub use language::{KindDef, Language, Registry};
+pub use language::{KindDef, Language, Registry, attached_doc_span, starts_doc_comment};
 pub use node::{Category, CodeNode, LineIndex, Value};
 pub use join::Joined;
 pub use project::{FIELDS, FieldPath, project, project_joined};

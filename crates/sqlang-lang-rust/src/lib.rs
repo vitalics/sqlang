@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value};
+use sqlang_core::{Category, CodeNode, KindDef, Language, LineIndex, Value, attached_doc_span, starts_doc_comment};
 use tree_sitter::Node;
 
 pub struct Rust;
@@ -65,6 +65,14 @@ impl Language for Rust {
         }
         Ok(())
     }
+    fn starts_with_doc_comment(&self, source: &str) -> bool {
+        starts_doc_comment(source, &["///", "//!"], &["/**", "/*!"])
+    }
+
+    fn leading_doc_span(&self, source: &str, stmt_start: usize) -> Option<usize> {
+        attached_doc_span(source, stmt_start, &["///", "//!"], &[("/**", "*/"), ("/*!", "*/")])
+    }
+
     /// Names are identifiers / paths sliced from the source.
     fn names_in_source(&self) -> bool {
         true

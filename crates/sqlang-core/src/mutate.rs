@@ -210,7 +210,20 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
                             loc(n, opts.cwd)
                         )));
                     }
-                    n.stmt_span.unwrap_or((n.start, n.end))
+                    let (start, end) = n.stmt_span.unwrap_or((n.start, n.end));
+                    let start = registry.for_path(&n.file)
+                        .filter(|lang| lang.starts_with_doc_comment(&text))
+                        .and_then(|lang| lang.leading_doc_span(&src, start))
+                        .unwrap_or(start);
+                    (start, end)
+                }
+                "text" => {
+                    let (start, end) = n.stmt_span.unwrap_or((n.start, n.end));
+                    let start = registry.for_path(&n.file)
+                        .filter(|lang| lang.starts_with_doc_comment(&text))
+                        .and_then(|lang| lang.leading_doc_span(&src, start))
+                        .unwrap_or(start);
+                    (start, end)
                 }
                 _ => (n.start, n.end),
             };
@@ -333,6 +346,7 @@ fn plan_upsert(entity: &str, file: &str, values: &[String], registry: &Registry,
 
     let mut b = Builder::default();
     let mut appended = Vec::new();
+    let mut matched = 0;
     for value in values {
         let snippet = lang.extract(&path, value).map_err(|e| Error::Edit(format!("UPSERT value: {e}")))?;
         let key = snippet
@@ -343,7 +357,13 @@ fn plan_upsert(entity: &str, file: &str, values: &[String], registry: &Registry,
         match matches.as_slice() {
             [] => appended.push(value.trim().to_owned()),
             [n] => {
+                matched += 1;
                 let (s, e) = n.stmt_span.unwrap_or((n.start, n.end));
+                let s = if lang.starts_with_doc_comment(value) {
+                    lang.leading_doc_span(&src, s).unwrap_or(s)
+                } else {
+                    s
+                };
                 b.add(&path, before.as_deref(), TextEdit { start: s, end: e, text: value.trim().to_owned() });
             }
             many => {
@@ -368,7 +388,9 @@ fn plan_upsert(entity: &str, file: &str, values: &[String], registry: &Registry,
         text.push('\n');
         b.add(&path, before.as_deref(), TextEdit { start: src.len(), end: src.len(), text });
     }
-    b.build(registry, opts.cwd, Overlap::Reject)
+    let mut plan = b.build(registry, opts.cwd, Overlap::Reject)?;
+    plan.matched = matched;
+    Ok(plan)
 }
 
 fn entity_name(e: &Entity) -> String {

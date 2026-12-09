@@ -43,6 +43,12 @@ pub trait Language: Send + Sync {
         self.extract_spans(path, source).map(|_| ())
     }
 
+    /// Whether replacement text introduces its own documentation comment.
+    fn starts_with_doc_comment(&self, _source: &str) -> bool { false }
+
+    /// Start of contiguous documentation comments attached to the statement.
+    fn leading_doc_span(&self, _source: &str, _stmt_start: usize) -> Option<usize> { None }
+
     /// Backends with incomplete syntax validation can disable write statements.
     fn supports_writes(&self) -> bool { true }
 
@@ -50,6 +56,52 @@ pub trait Language: Send + Sync {
     /// (no normalization, no synthetic names except `<...>` placeholders).
     /// Lets the core skip parsing files that cannot match `WHERE x.name = '...'`.
     fn names_in_source(&self) -> bool { false }
+}
+
+#[doc(hidden)]
+pub fn starts_doc_comment(source: &str, line: &[&str], block: &[&str]) -> bool {
+    let source = source.trim_start();
+    line.iter().any(|prefix| source.starts_with(prefix)) || block.iter().any(|prefix| source.starts_with(prefix))
+}
+
+#[doc(hidden)]
+pub fn attached_doc_span(source: &str, stmt_start: usize, line: &[&str], block: &[(&str, &str)]) -> Option<usize> {
+    let mut cursor = source[..stmt_start].rfind('\n').map_or(0, |i| i + 1);
+    if !source[cursor..stmt_start].trim().is_empty() {
+        return None;
+    }
+    let original = cursor;
+    while cursor > 0 {
+        let end = cursor - 1;
+        let start = source[..end].rfind('\n').map_or(0, |i| i + 1);
+        let text = source[start..end].trim();
+        if text.is_empty() {
+            break;
+        }
+        if line.iter().any(|prefix| text.starts_with(prefix)) {
+            cursor = start;
+            continue;
+        }
+        let Some((_, close)) = block.iter().find(|(_, close)| text.ends_with(close)) else { break };
+        let mut block_start = None;
+        let mut scan = start;
+        loop {
+            let text = source[scan..end].trim();
+            if block.iter().any(|(open, _)| text.starts_with(open)) {
+                block_start = Some(scan);
+                break;
+            }
+            if scan == 0 {
+                break;
+            }
+            let previous_end = scan - 1;
+            scan = source[..previous_end].rfind('\n').map_or(0, |i| i + 1);
+        }
+        let Some(start) = block_start else { break };
+        let _ = close;
+        cursor = start;
+    }
+    (cursor != original).then_some(cursor)
 }
 
 /// A language-specific node kind, e.g. `struct` in category `type`.

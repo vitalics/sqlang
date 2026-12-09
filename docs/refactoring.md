@@ -25,7 +25,7 @@ UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr
 | Field | Replaces | Example |
 |---|---|---|
 | `name` | The node's name: function / class / method / variable name, or the callee for calls | `SET c.name = 'fetchUser'` |
-| `text` | The whole node | `SET f.text = 'function f() { return 1 }'` |
+| `text` | The whole statement (`stmt_span`) | `SET f.text = 'export function f() { return 1 }'` |
 | `args[N]` | One call argument or function parameter, by index | `SET c.args[1] = '{ method: "POST" }'` |
 | `local` | The alias of an import (`extra.local`) | `SET i.local = 'api'` turns `import { get as g }` into `import { get as api }` |
 
@@ -35,6 +35,8 @@ UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr
 - `args[N]` is located in the node's source: the first `(` after the name, split at top-level commas (nesting and string literals respected). If that count differs from the row's `args` (a Kotlin trailing lambda, macro syntax), the edit is refused: use `SET text`.
 - Import and export specifiers are renameable: `import { getUser as gu }` renames the imported name and keeps the local alias `gu`. Rename the alias itself with `SET i.local`. An import without an alias is an error for `SET local`.
 - On an `import` row, SELECT `text` remains the specifier text so `text == source[start..end]`. `SET text` instead replaces the whole declaration when it has exactly one specifier. For multiple specifiers it is refused: `import has N specifiers; use SET x.name or edit the declaration`.
+- If replacement text starts with a documentation comment, contiguous old documentation comments directly above the statement are replaced too. Without a new documentation comment, the old one is kept. Supported by JS/TS (`/** */`, `///`), Rust (`/** */`, `/*! */`, `///`, `//!`), Python (`#`), and Go (`//`). A blank line detaches the old comment.
+- Zero matching rows are an error (`0 rows matched`, exit code 1). If rows matched but their replacement is identical, the command succeeds and reports `matched N rows, result identical`.
 
 ### DELETE
 
@@ -90,7 +92,7 @@ For each value: parse it, take its first named node of `<entity>`, and look in `
 | one | replace that node's whole statement with the value |
 | several | error |
 
-The value replaces the whole statement, including `export`, so write the code exactly as it should end up. Running the same UPSERT twice changes nothing the second time.
+The value replaces the whole statement, including `export`, so write the code exactly as it should end up. A value beginning with a documentation comment also replaces the attached old documentation comment; otherwise the old comment is kept. Running the same UPSERT twice changes nothing the second time.
 
 ```sql
 UPSERT function INTO 'src/utils.ts' VALUES ('export function slug(s: string) {\n  return s.toLowerCase();\n}')
