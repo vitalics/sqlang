@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 — 2026-12-09
 
 ### Refactoring
 - JS/TS class properties are queryable as `field` rows with `static`, `readonly`, `private`, and type-annotation metadata, including `accessor`, `#private`, decorated, and `declare` fields.

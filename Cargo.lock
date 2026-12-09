@@ -1476,7 +1476,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-cli"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "flate2",
  "hex",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "globset",
  "ignore",
@@ -1519,7 +1519,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-c"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1528,7 +1528,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-cpp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-csharp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1546,14 +1546,14 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-docker"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
 ]
 
 [[package]]
 name = "sqlang-lang-go"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-java"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1571,7 +1571,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-js"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-kotlin"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-py"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1604,7 +1604,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-rust"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "sqlang-core",
  "tree-sitter",
@@ -1613,7 +1613,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-scip"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "protobuf",
  "scip",

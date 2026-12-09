@@ -35,23 +35,23 @@ Download an archive from [GitHub Releases](https://github.com/vitalics/sqlang/re
 | Linux ARM64 (glibc) | `aarch64-unknown-linux-gnu` |
 | Windows x86_64 | `x86_64-pc-windows-msvc` |
 
-The examples below use release `v0.2.0`. Replace it when installing a later release.
+The examples below use release `v0.2.1`. Replace it when installing a later release.
 
 ### macOS or Linux
 
 For Apple Silicon macOS:
 
 ```bash
-curl -LO https://github.com/vitalics/sqlang/releases/download/v0.2.0/sqlang-v0.2.0-aarch64-apple-darwin.tar.gz
-tar -xzf sqlang-v0.2.0-aarch64-apple-darwin.tar.gz
+curl -LO https://github.com/vitalics/sqlang/releases/download/v0.2.1/sqlang-v0.2.1-aarch64-apple-darwin.tar.gz
+tar -xzf sqlang-v0.2.1-aarch64-apple-darwin.tar.gz
 install sqlang /usr/local/bin/sqlang
 ```
 
 For x86_64 Linux:
 
 ```bash
-curl -LO https://github.com/vitalics/sqlang/releases/download/v0.2.0/sqlang-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
-tar -xzf sqlang-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
+curl -LO https://github.com/vitalics/sqlang/releases/download/v0.2.1/sqlang-v0.2.1-x86_64-unknown-linux-gnu.tar.gz
+tar -xzf sqlang-v0.2.1-x86_64-unknown-linux-gnu.tar.gz
 install sqlang ~/.local/bin/sqlang
 ```
 
@@ -68,7 +68,7 @@ Add the `export` line to your shell startup file to make it persistent.
 ### Windows PowerShell
 
 ```powershell
-$version = "v0.2.0"
+$version = "v0.2.1"
 $target = "x86_64-pc-windows-msvc"
 $archive = "sqlang-$version-$target.zip"
 Invoke-WebRequest `
@@ -101,8 +101,8 @@ Windows PowerShell, replacing the archive name as needed:
 
 ```powershell
 $expected = (Get-Content .\SHA256SUMS |
-  Select-String 'sqlang-v0.2.0-x86_64-pc-windows-msvc.zip').ToString().Split()[0]
-$actual = (Get-FileHash .\sqlang-v0.2.0-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash.ToLower()
+  Select-String 'sqlang-v0.2.1-x86_64-pc-windows-msvc.zip').ToString().Split()[0]
+$actual = (Get-FileHash .\sqlang-v0.2.1-x86_64-pc-windows-msvc.zip -Algorithm SHA256).Hash.ToLower()
 if ($actual -ne $expected) { throw "Checksum mismatch" }
 ```
 

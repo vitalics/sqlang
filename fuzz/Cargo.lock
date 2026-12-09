@@ -967,7 +967,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "globset",
  "ignore",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "sqlang-lang-js"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "oxc_allocator",
  "oxc_ast",

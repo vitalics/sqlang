@@ -4,24 +4,24 @@ members = ["crates/*"]
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/vitalics/sqlang"
 
 [workspace.dependencies]
-sqlang-core = { version = "0.2.0", path = "crates/sqlang-core" }
-sqlang-lang-js = { version = "0.2.0", path = "crates/sqlang-lang-js" }
-sqlang-lang-py = { version = "0.2.0", path = "crates/sqlang-lang-py" }
-sqlang-lang-rust = { version = "0.2.0", path = "crates/sqlang-lang-rust" }
-sqlang-lang-go = { version = "0.2.0", path = "crates/sqlang-lang-go" }
-sqlang-scip = { version = "0.2.0", path = "crates/sqlang-scip" }
-sqlang-lang-csharp = { version = "0.2.0", path = "crates/sqlang-lang-csharp" }
-sqlang-lang-java = { version = "0.2.0", path = "crates/sqlang-lang-java" }
-sqlang-lang-kotlin = { version = "0.2.0", path = "crates/sqlang-lang-kotlin" }
-sqlang-lang-c = { version = "0.2.0", path = "crates/sqlang-lang-c" }
-sqlang-lang-cpp = { version = "0.2.0", path = "crates/sqlang-lang-cpp" }
-sqlang-lang-docker = { version = "0.2.0", path = "crates/sqlang-lang-docker" }
+sqlang-core = { version = "0.2.1", path = "crates/sqlang-core" }
+sqlang-lang-js = { version = "0.2.1", path = "crates/sqlang-lang-js" }
+sqlang-lang-py = { version = "0.2.1", path = "crates/sqlang-lang-py" }
+sqlang-lang-rust = { version = "0.2.1", path = "crates/sqlang-lang-rust" }
+sqlang-lang-go = { version = "0.2.1", path = "crates/sqlang-lang-go" }
+sqlang-scip = { version = "0.2.1", path = "crates/sqlang-scip" }
+sqlang-lang-csharp = { version = "0.2.1", path = "crates/sqlang-lang-csharp" }
+sqlang-lang-java = { version = "0.2.1", path = "crates/sqlang-lang-java" }
+sqlang-lang-kotlin = { version = "0.2.1", path = "crates/sqlang-lang-kotlin" }
+sqlang-lang-c = { version = "0.2.1", path = "crates/sqlang-lang-c" }
+sqlang-lang-cpp = { version = "0.2.1", path = "crates/sqlang-lang-cpp" }
+sqlang-lang-docker = { version = "0.2.1", path = "crates/sqlang-lang-docker" }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
