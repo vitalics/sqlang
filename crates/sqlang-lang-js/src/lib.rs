@@ -308,6 +308,7 @@ impl<'a> Visit<'a> for Collector<'_> {
             let mut row = row;
             row.extra.insert("source".into(), Value::Str(source.clone()));
             row.extra.insert("local".into(), Value::Str(local));
+            row.extra.insert("specifiers".into(), Value::Num(specs.len() as f64));
             if specs.len() == 1 {
                 // `import { a } from 'x';` alone: DELETE removes the whole line.
                 self.wrap(span, it.span);

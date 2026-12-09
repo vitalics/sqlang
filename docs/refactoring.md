@@ -34,6 +34,7 @@ UPDATE <entity> [AS a] FROM '<glob>' SET a.<field> = <expr> [, ...] [WHERE <expr
 - Anonymous nodes and string-named modules have no name to set. That is an error, not a skip.
 - `args[N]` is located in the node's source: the first `(` after the name, split at top-level commas (nesting and string literals respected). If that count differs from the row's `args` (a Kotlin trailing lambda, macro syntax), the edit is refused: use `SET text`.
 - Import and export specifiers are renameable: `import { getUser as gu }` renames the imported name and keeps the local alias `gu`. Rename the alias itself with `SET i.local`. An import without an alias is an error for `SET local`.
+- On an `import` row, SELECT `text` remains the specifier text so `text == source[start..end]`. `SET text` instead replaces the whole declaration when it has exactly one specifier. For multiple specifiers it is refused: `import has N specifiers; use SET x.name or edit the declaration`.
 
 ### DELETE
 

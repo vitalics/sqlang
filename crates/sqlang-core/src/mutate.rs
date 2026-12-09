@@ -196,6 +196,19 @@ fn plan_update(target: &Query, sets: &[(String, Expr)], registry: &Registry, opt
                     let i: usize = f[5..f.len() - 1].parse().unwrap_or(usize::MAX);
                     arg_span(n, &src, i).map_err(|why| Error::Edit(format!("{}: {} '{}': {why}", loc(n, opts.cwd), n.kind, n.name)))?
                 }
+                "text" if n.kind == "import" => {
+                    let count = n.extra.get("specifiers").and_then(|v| match v {
+                        Value::Num(n) => Some(*n as usize),
+                        _ => None,
+                    }).unwrap_or(1);
+                    if count != 1 {
+                        return Err(Error::Edit(format!(
+                            "{}: import has {count} specifiers; use SET x.name or edit the declaration",
+                            loc(n, opts.cwd)
+                        )));
+                    }
+                    n.stmt_span.unwrap_or((n.start, n.end))
+                }
                 _ => (n.start, n.end),
             };
             b.add(&n.file, Some(&src), TextEdit { start, end, text });
